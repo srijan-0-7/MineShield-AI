@@ -1,6 +1,6 @@
 {
   "available": true,
-  "generated_at": "2026-10-13T16:38:15Z",
+  "generated_at": "2026-12-12T14:19:21Z",
   "setup": {
     "test_seeds": [
       3000,
@@ -66,7 +66,7 @@
       "alerts_total": 13,
       "matched_alerts": 13,
       "false_alerts": 0,
-      "runtime_ms_per_step": 0.561
+      "runtime_ms_per_step": 0.472
     },
     {
       "id": "rolling_mad",
@@ -82,7 +82,7 @@
       "alerts_total": 14,
       "matched_alerts": 14,
       "false_alerts": 0,
-      "runtime_ms_per_step": 0.619
+      "runtime_ms_per_step": 0.531
     },
     {
       "id": "isolation_forest",
@@ -98,7 +98,7 @@
       "alerts_total": 37,
       "matched_alerts": 34,
       "false_alerts": 3,
-      "runtime_ms_per_step": 1.073
+      "runtime_ms_per_step": 0.866
     },
     {
       "id": "mineshield_hybrid",
@@ -114,7 +114,39 @@
       "alerts_total": 59,
       "matched_alerts": 54,
       "false_alerts": 5,
-      "runtime_ms_per_step": 1.152
+      "runtime_ms_per_step": 0.945
+    },
+    {
+      "id": "kalman_cusum",
+      "label": "Kalman-CUSUM (physics model, sequential test)",
+      "description": "One Kalman filter per leg tracks the equilibrium load level through the physics model of the setting curve (with normal roof-load transients in the nominal model); a robust two-sided CUSUM on the standardised innovations raises a process alert when it crosses the threshold calibrated on normal episodes for the target false-alarm rate. No sensor-fault handling.",
+      "precision": 0.9608,
+      "recall": 0.6458,
+      "f1": 0.7724,
+      "fp_per_hour": 0.25,
+      "median_delay_s": 21.0,
+      "tp_events": 31,
+      "fn_events": 17,
+      "alerts_total": 51,
+      "matched_alerts": 49,
+      "false_alerts": 2,
+      "runtime_ms_per_step": 1.312
+    },
+    {
+      "id": "mineshield_plus",
+      "label": "MineShield+ (hybrid + CUSUM with face-wide FDR)",
+      "description": "The hybrid plus the Kalman-CUSUM, where a CUSUM trigger needs a conformal p-value (against normal calibration data, exponential tail) that survives Benjamini-Hochberg across all channels of the face at alpha = 0.0005; alerts carry parity-space fault isolation and the estimated change point.",
+      "precision": 0.9375,
+      "recall": 1.0,
+      "f1": 0.9677,
+      "fp_per_hour": 0.5,
+      "median_delay_s": 4.0,
+      "tp_events": 48,
+      "fn_events": 0,
+      "alerts_total": 64,
+      "matched_alerts": 60,
+      "false_alerts": 4,
+      "runtime_ms_per_step": 1.824
     }
   ],
   "by_scenario": {
@@ -341,6 +373,118 @@
         "recall": 1.0,
         "median_delay_s": 2.0
       }
+    },
+    "kalman_cusum": {
+      "gradual_rise": {
+        "events": 6,
+        "detected": 6,
+        "recall": 1.0,
+        "median_delay_s": 58.5
+      },
+      "pressure_spike": {
+        "events": 6,
+        "detected": 6,
+        "recall": 1.0,
+        "median_delay_s": 8.0
+      },
+      "leakage": {
+        "events": 6,
+        "detected": 6,
+        "recall": 1.0,
+        "median_delay_s": 19.0
+      },
+      "leg_imbalance": {
+        "events": 5,
+        "detected": 5,
+        "recall": 1.0,
+        "median_delay_s": 48.0
+      },
+      "multi_shield_loading": {
+        "events": 5,
+        "detected": 5,
+        "recall": 1.0,
+        "median_delay_s": 16.0
+      },
+      "sensor_spike": {
+        "events": 5,
+        "detected": 0,
+        "recall": 0.0,
+        "median_delay_s": null
+      },
+      "sensor_stuck": {
+        "events": 5,
+        "detected": 3,
+        "recall": 0.6,
+        "median_delay_s": 84.0
+      },
+      "sensor_dropout": {
+        "events": 5,
+        "detected": 0,
+        "recall": 0.0,
+        "median_delay_s": null
+      },
+      "telemetry_interruption": {
+        "events": 5,
+        "detected": 0,
+        "recall": 0.0,
+        "median_delay_s": null
+      }
+    },
+    "mineshield_plus": {
+      "gradual_rise": {
+        "events": 6,
+        "detected": 6,
+        "recall": 1.0,
+        "median_delay_s": 60.5
+      },
+      "pressure_spike": {
+        "events": 6,
+        "detected": 6,
+        "recall": 1.0,
+        "median_delay_s": 1.0
+      },
+      "leakage": {
+        "events": 6,
+        "detected": 6,
+        "recall": 1.0,
+        "median_delay_s": 20.0
+      },
+      "leg_imbalance": {
+        "events": 5,
+        "detected": 5,
+        "recall": 1.0,
+        "median_delay_s": 50.0
+      },
+      "multi_shield_loading": {
+        "events": 5,
+        "detected": 5,
+        "recall": 1.0,
+        "median_delay_s": 14.0
+      },
+      "sensor_spike": {
+        "events": 5,
+        "detected": 5,
+        "recall": 1.0,
+        "median_delay_s": 1.0
+      },
+      "sensor_stuck": {
+        "events": 5,
+        "detected": 5,
+        "recall": 1.0,
+        "median_delay_s": 4.0
+      },
+      "sensor_dropout": {
+        "events": 5,
+        "detected": 5,
+        "recall": 1.0,
+        "median_delay_s": 2.0
+      },
+      "telemetry_interruption": {
+        "events": 5,
+        "detected": 5,
+        "recall": 1.0,
+        "median_delay_s": 2.0
+      }
     }
   },
   "category_confusion": {
@@ -377,6 +521,119 @@
       ]
     ]
   },
+  "category_confusion_by_method": {
+    "mineshield_hybrid": {
+      "method": "mineshield_hybrid",
+      "labels": [
+        "process",
+        "sensor",
+        "telemetry"
+      ],
+      "columns": [
+        "process",
+        "sensor",
+        "telemetry",
+        "missed"
+      ],
+      "matrix": [
+        [
+          28,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          15,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          5,
+          0
+        ]
+      ]
+    },
+    "mineshield_plus": {
+      "method": "mineshield_plus",
+      "labels": [
+        "process",
+        "sensor",
+        "telemetry"
+      ],
+      "columns": [
+        "process",
+        "sensor",
+        "telemetry",
+        "missed"
+      ],
+      "matrix": [
+        [
+          28,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          15,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          5,
+          0
+        ]
+      ]
+    }
+  },
+  "isolation": {
+    "correct": 46,
+    "total": 48,
+    "accuracy": 0.9583,
+    "by_type": {
+      "gradual_rise": {
+        "correct": 6,
+        "total": 6
+      },
+      "pressure_spike": {
+        "correct": 6,
+        "total": 6
+      },
+      "leakage": {
+        "correct": 6,
+        "total": 6
+      },
+      "leg_imbalance": {
+        "correct": 5,
+        "total": 5
+      },
+      "multi_shield_loading": {
+        "correct": 3,
+        "total": 5
+      },
+      "sensor_spike": {
+        "correct": 5,
+        "total": 5
+      },
+      "sensor_stuck": {
+        "correct": 5,
+        "total": 5
+      },
+      "sensor_dropout": {
+        "correct": 5,
+        "total": 5
+      },
+      "telemetry_interruption": {
+        "correct": 5,
+        "total": 5
+      }
+    }
+  },
   "difficult_cases": [
     {
       "name": "Noise only, no events",
@@ -387,7 +644,9 @@
         "fixed_threshold": "no false alerts",
         "rolling_mad": "no false alerts",
         "isolation_forest": "1 false alert",
-        "mineshield_hybrid": "1 false alert"
+        "mineshield_hybrid": "1 false alert",
+        "kalman_cusum": "no false alerts",
+        "mineshield_plus": "1 false alert"
       }
     },
     {
@@ -399,7 +658,9 @@
         "fixed_threshold": "missed",
         "rolling_mad": "missed",
         "isolation_forest": "missed; 1 false alert",
-        "mineshield_hybrid": "detected after 315 s (process alert); 1 false alert"
+        "mineshield_hybrid": "detected after 315 s (process alert); 1 false alert",
+        "kalman_cusum": "detected after 197 s (process alert)",
+        "mineshield_plus": "detected after 200 s (process alert); 1 false alert"
       }
     },
     {
@@ -411,7 +672,9 @@
         "fixed_threshold": "missed",
         "rolling_mad": "missed",
         "isolation_forest": "missed",
-        "mineshield_hybrid": "detected after 1 s (sensor alert); 1 false alert"
+        "mineshield_hybrid": "detected after 1 s (sensor alert); 1 false alert",
+        "kalman_cusum": "missed",
+        "mineshield_plus": "detected after 1 s (sensor alert); 1 false alert"
       }
     },
     {
@@ -423,7 +686,9 @@
         "fixed_threshold": "gradual rise: detected after 237 s (process alert); leakage: missed",
         "rolling_mad": "gradual rise: detected after 320 s (process alert); leakage: missed",
         "isolation_forest": "gradual rise: detected after 114 s (process alert); leakage: detected after 14 s (process alert)",
-        "mineshield_hybrid": "gradual rise: detected after 114 s (process alert); leakage: detected after 14 s (process alert)"
+        "mineshield_hybrid": "gradual rise: detected after 114 s (process alert); leakage: detected after 14 s (process alert)",
+        "kalman_cusum": "gradual rise: detected after 62 s (process alert); leakage: missed",
+        "mineshield_plus": "gradual rise: detected after 63 s (process alert); leakage: missed"
       }
     },
     {
@@ -435,7 +700,9 @@
         "fixed_threshold": "gradual rise: detected after 139 s (process alert); sensor dropout: missed",
         "rolling_mad": "gradual rise: detected after 320 s (process alert); sensor dropout: missed",
         "isolation_forest": "gradual rise: detected after 83 s (process alert); sensor dropout: missed",
-        "mineshield_hybrid": "gradual rise: detected after 83 s (process alert); sensor dropout: detected after 2 s (sensor alert)"
+        "mineshield_hybrid": "gradual rise: detected after 83 s (process alert); sensor dropout: detected after 2 s (sensor alert)",
+        "kalman_cusum": "gradual rise: detected after 60 s (process alert); sensor dropout: missed",
+        "mineshield_plus": "gradual rise: detected after 60 s (process alert); sensor dropout: detected after 2 s (sensor alert)"
       }
     },
     {
@@ -447,10 +714,752 @@
         "fixed_threshold": "1 false alert",
         "rolling_mad": "1 false alert",
         "isolation_forest": "1 false alert",
-        "mineshield_hybrid": "1 false alert"
+        "mineshield_hybrid": "1 false alert",
+        "kalman_cusum": "1 false alert",
+        "mineshield_plus": "1 false alert"
       }
     }
   ],
+  "shift": [
+    {
+      "name": "Nominal (reference)",
+      "description": "Same simulator as the test suite (first test seeds).",
+      "episodes": 4,
+      "recalibrated": false,
+      "identified": null,
+      "methods": {
+        "fixed_threshold": {
+          "precision": 1.0,
+          "recall": 0.3333,
+          "f1": 0.5,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 98.5,
+          "tp_events": 4,
+          "fn_events": 8,
+          "alerts_total": 5,
+          "matched_alerts": 5,
+          "false_alerts": 0
+        },
+        "rolling_mad": {
+          "precision": 1.0,
+          "recall": 0.1667,
+          "f1": 0.2857,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 62.0,
+          "tp_events": 2,
+          "fn_events": 10,
+          "alerts_total": 2,
+          "matched_alerts": 2,
+          "false_alerts": 0
+        },
+        "isolation_forest": {
+          "precision": 0.75,
+          "recall": 0.4167,
+          "f1": 0.5357,
+          "fp_per_hour": 1.0,
+          "median_delay_s": 25.0,
+          "tp_events": 5,
+          "fn_events": 7,
+          "alerts_total": 8,
+          "matched_alerts": 6,
+          "false_alerts": 2
+        },
+        "mineshield_hybrid": {
+          "precision": 0.8333,
+          "recall": 1.0,
+          "f1": 0.9091,
+          "fp_per_hour": 1.5,
+          "median_delay_s": 10.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 18,
+          "matched_alerts": 15,
+          "false_alerts": 3
+        },
+        "kalman_cusum": {
+          "precision": 0.8571,
+          "recall": 0.6667,
+          "f1": 0.75,
+          "fp_per_hour": 1.0,
+          "median_delay_s": 18.0,
+          "tp_events": 8,
+          "fn_events": 4,
+          "alerts_total": 14,
+          "matched_alerts": 12,
+          "false_alerts": 2
+        },
+        "mineshield_plus": {
+          "precision": 0.8421,
+          "recall": 1.0,
+          "f1": 0.9143,
+          "fp_per_hour": 1.5,
+          "median_delay_s": 10.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 19,
+          "matched_alerts": 16,
+          "false_alerts": 3
+        }
+      }
+    },
+    {
+      "name": "Noisier sensors",
+      "description": "Sensor noise 5 bar instead of 2 bar.",
+      "episodes": 4,
+      "recalibrated": false,
+      "identified": null,
+      "methods": {
+        "fixed_threshold": {
+          "precision": 1.0,
+          "recall": 0.25,
+          "f1": 0.4,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 129.0,
+          "tp_events": 3,
+          "fn_events": 9,
+          "alerts_total": 3,
+          "matched_alerts": 3,
+          "false_alerts": 0
+        },
+        "rolling_mad": {
+          "precision": 1.0,
+          "recall": 0.1667,
+          "f1": 0.2857,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 65.5,
+          "tp_events": 2,
+          "fn_events": 10,
+          "alerts_total": 2,
+          "matched_alerts": 2,
+          "false_alerts": 0
+        },
+        "isolation_forest": {
+          "precision": 0.5,
+          "recall": 0.5,
+          "f1": 0.5,
+          "fp_per_hour": 3.5,
+          "median_delay_s": 25.0,
+          "tp_events": 6,
+          "fn_events": 6,
+          "alerts_total": 14,
+          "matched_alerts": 7,
+          "false_alerts": 7
+        },
+        "mineshield_hybrid": {
+          "precision": 0.3043,
+          "recall": 0.9167,
+          "f1": 0.457,
+          "fp_per_hour": 16.0,
+          "median_delay_s": 4.0,
+          "tp_events": 11,
+          "fn_events": 1,
+          "alerts_total": 46,
+          "matched_alerts": 14,
+          "false_alerts": 32
+        },
+        "kalman_cusum": {
+          "precision": 0.9286,
+          "recall": 0.6667,
+          "f1": 0.7761,
+          "fp_per_hour": 0.5,
+          "median_delay_s": 25.0,
+          "tp_events": 8,
+          "fn_events": 4,
+          "alerts_total": 14,
+          "matched_alerts": 13,
+          "false_alerts": 1
+        },
+        "mineshield_plus": {
+          "precision": 0.3043,
+          "recall": 0.9167,
+          "f1": 0.457,
+          "fp_per_hour": 16.0,
+          "median_delay_s": 4.0,
+          "tp_events": 11,
+          "fn_events": 1,
+          "alerts_total": 46,
+          "matched_alerts": 14,
+          "false_alerts": 32
+        }
+      }
+    },
+    {
+      "name": "Slower load build-up",
+      "description": "Setting-curve time constant 70 s in the simulator (the detectors' physics model still assumes 45 s).",
+      "episodes": 4,
+      "recalibrated": false,
+      "identified": null,
+      "methods": {
+        "fixed_threshold": {
+          "precision": 1.0,
+          "recall": 0.25,
+          "f1": 0.4,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 150.0,
+          "tp_events": 3,
+          "fn_events": 9,
+          "alerts_total": 3,
+          "matched_alerts": 3,
+          "false_alerts": 0
+        },
+        "rolling_mad": {
+          "precision": 1.0,
+          "recall": 0.1667,
+          "f1": 0.2857,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 62.0,
+          "tp_events": 2,
+          "fn_events": 10,
+          "alerts_total": 2,
+          "matched_alerts": 2,
+          "false_alerts": 0
+        },
+        "isolation_forest": {
+          "precision": 0.75,
+          "recall": 0.4167,
+          "f1": 0.5357,
+          "fp_per_hour": 1.0,
+          "median_delay_s": 24.0,
+          "tp_events": 5,
+          "fn_events": 7,
+          "alerts_total": 8,
+          "matched_alerts": 6,
+          "false_alerts": 2
+        },
+        "mineshield_hybrid": {
+          "precision": 0.8333,
+          "recall": 1.0,
+          "f1": 0.9091,
+          "fp_per_hour": 1.5,
+          "median_delay_s": 10.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 18,
+          "matched_alerts": 15,
+          "false_alerts": 3
+        },
+        "kalman_cusum": {
+          "precision": 0.3056,
+          "recall": 0.75,
+          "f1": 0.4342,
+          "fp_per_hour": 12.5,
+          "median_delay_s": 19.0,
+          "tp_events": 9,
+          "fn_events": 3,
+          "alerts_total": 36,
+          "matched_alerts": 11,
+          "false_alerts": 25
+        },
+        "mineshield_plus": {
+          "precision": 0.3023,
+          "recall": 0.9167,
+          "f1": 0.4547,
+          "fp_per_hour": 15.0,
+          "median_delay_s": 4.0,
+          "tp_events": 11,
+          "fn_events": 1,
+          "alerts_total": 43,
+          "matched_alerts": 13,
+          "false_alerts": 30
+        }
+      }
+    },
+    {
+      "name": "Slower load build-up, twin recalibrated",
+      "description": "As above, but the detectors' physics model and CUSUM threshold are re-identified from one hour of the site's own normal telemetry (mineshield.calibrate) before the test.",
+      "episodes": 4,
+      "recalibrated": true,
+      "identified": {
+        "tau_load_s": 70.11,
+        "tau_load_se_rel": 0.0015,
+        "noise_bar": 1.997,
+        "p_set_bar": 250.5,
+        "segments": 142,
+        "samples": 47806,
+        "h_used": 22.0
+      },
+      "methods": {
+        "fixed_threshold": {
+          "precision": 1.0,
+          "recall": 0.25,
+          "f1": 0.4,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 150.0,
+          "tp_events": 3,
+          "fn_events": 9,
+          "alerts_total": 3,
+          "matched_alerts": 3,
+          "false_alerts": 0
+        },
+        "rolling_mad": {
+          "precision": 1.0,
+          "recall": 0.1667,
+          "f1": 0.2857,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 62.0,
+          "tp_events": 2,
+          "fn_events": 10,
+          "alerts_total": 2,
+          "matched_alerts": 2,
+          "false_alerts": 0
+        },
+        "isolation_forest": {
+          "precision": 0.75,
+          "recall": 0.4167,
+          "f1": 0.5357,
+          "fp_per_hour": 1.0,
+          "median_delay_s": 24.0,
+          "tp_events": 5,
+          "fn_events": 7,
+          "alerts_total": 8,
+          "matched_alerts": 6,
+          "false_alerts": 2
+        },
+        "mineshield_hybrid": {
+          "precision": 0.8333,
+          "recall": 1.0,
+          "f1": 0.9091,
+          "fp_per_hour": 1.5,
+          "median_delay_s": 10.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 18,
+          "matched_alerts": 15,
+          "false_alerts": 3
+        },
+        "kalman_cusum": {
+          "precision": 0.9167,
+          "recall": 0.75,
+          "f1": 0.825,
+          "fp_per_hour": 0.5,
+          "median_delay_s": 19.0,
+          "tp_events": 9,
+          "fn_events": 3,
+          "alerts_total": 12,
+          "matched_alerts": 11,
+          "false_alerts": 1
+        },
+        "mineshield_plus": {
+          "precision": 0.875,
+          "recall": 1.0,
+          "f1": 0.9333,
+          "fp_per_hour": 1.0,
+          "median_delay_s": 10.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 16,
+          "matched_alerts": 14,
+          "false_alerts": 2
+        }
+      }
+    },
+    {
+      "name": "Noisier sensors, twin recalibrated",
+      "description": "Sensor noise 5 bar; noise level and CUSUM threshold re-identified from one hour of normal telemetry.",
+      "episodes": 4,
+      "recalibrated": true,
+      "identified": {
+        "tau_load_s": 44.75,
+        "tau_load_se_rel": 0.004,
+        "noise_bar": 5.024,
+        "p_set_bar": 250.3,
+        "segments": 142,
+        "samples": 47806,
+        "h_used": 27.25
+      },
+      "methods": {
+        "fixed_threshold": {
+          "precision": 1.0,
+          "recall": 0.25,
+          "f1": 0.4,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 129.0,
+          "tp_events": 3,
+          "fn_events": 9,
+          "alerts_total": 3,
+          "matched_alerts": 3,
+          "false_alerts": 0
+        },
+        "rolling_mad": {
+          "precision": 1.0,
+          "recall": 0.1667,
+          "f1": 0.2857,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 65.5,
+          "tp_events": 2,
+          "fn_events": 10,
+          "alerts_total": 2,
+          "matched_alerts": 2,
+          "false_alerts": 0
+        },
+        "isolation_forest": {
+          "precision": 0.5,
+          "recall": 0.5,
+          "f1": 0.5,
+          "fp_per_hour": 3.5,
+          "median_delay_s": 25.0,
+          "tp_events": 6,
+          "fn_events": 6,
+          "alerts_total": 14,
+          "matched_alerts": 7,
+          "false_alerts": 7
+        },
+        "mineshield_hybrid": {
+          "precision": 0.3043,
+          "recall": 0.9167,
+          "f1": 0.457,
+          "fp_per_hour": 16.0,
+          "median_delay_s": 4.0,
+          "tp_events": 11,
+          "fn_events": 1,
+          "alerts_total": 46,
+          "matched_alerts": 14,
+          "false_alerts": 32
+        },
+        "kalman_cusum": {
+          "precision": 1.0,
+          "recall": 0.6667,
+          "f1": 0.8,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 27.5,
+          "tp_events": 8,
+          "fn_events": 4,
+          "alerts_total": 14,
+          "matched_alerts": 14,
+          "false_alerts": 0
+        },
+        "mineshield_plus": {
+          "precision": 0.2889,
+          "recall": 0.9167,
+          "f1": 0.4393,
+          "fp_per_hour": 16.0,
+          "median_delay_s": 4.0,
+          "tp_events": 11,
+          "fn_events": 1,
+          "alerts_total": 45,
+          "matched_alerts": 13,
+          "false_alerts": 32
+        }
+      }
+    },
+    {
+      "name": "Stronger normal transients",
+      "description": "Normal roof-load transients three times as frequent and twice as large (12-24 bar).",
+      "episodes": 4,
+      "recalibrated": false,
+      "identified": null,
+      "methods": {
+        "fixed_threshold": {
+          "precision": 1.0,
+          "recall": 0.3333,
+          "f1": 0.5,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 98.5,
+          "tp_events": 4,
+          "fn_events": 8,
+          "alerts_total": 5,
+          "matched_alerts": 5,
+          "false_alerts": 0
+        },
+        "rolling_mad": {
+          "precision": 0.0417,
+          "recall": 0.0833,
+          "f1": 0.0556,
+          "fp_per_hour": 11.5,
+          "median_delay_s": 122.0,
+          "tp_events": 1,
+          "fn_events": 11,
+          "alerts_total": 24,
+          "matched_alerts": 1,
+          "false_alerts": 23
+        },
+        "isolation_forest": {
+          "precision": 0.2083,
+          "recall": 0.3333,
+          "f1": 0.2564,
+          "fp_per_hour": 9.5,
+          "median_delay_s": 28.5,
+          "tp_events": 4,
+          "fn_events": 8,
+          "alerts_total": 24,
+          "matched_alerts": 5,
+          "false_alerts": 19
+        },
+        "mineshield_hybrid": {
+          "precision": 0.2692,
+          "recall": 0.9167,
+          "f1": 0.4162,
+          "fp_per_hour": 19.0,
+          "median_delay_s": 17.0,
+          "tp_events": 11,
+          "fn_events": 1,
+          "alerts_total": 52,
+          "matched_alerts": 14,
+          "false_alerts": 38
+        },
+        "kalman_cusum": {
+          "precision": 0.1719,
+          "recall": 0.6667,
+          "f1": 0.2733,
+          "fp_per_hour": 26.5,
+          "median_delay_s": 46.0,
+          "tp_events": 8,
+          "fn_events": 4,
+          "alerts_total": 64,
+          "matched_alerts": 11,
+          "false_alerts": 53
+        },
+        "mineshield_plus": {
+          "precision": 0.2239,
+          "recall": 0.9167,
+          "f1": 0.3599,
+          "fp_per_hour": 26.0,
+          "median_delay_s": 17.0,
+          "tp_events": 11,
+          "fn_events": 1,
+          "alerts_total": 67,
+          "matched_alerts": 15,
+          "false_alerts": 52
+        }
+      }
+    },
+    {
+      "name": "Periodic weighting 30 bar",
+      "description": "Main-roof periodic weighting of 30 bar along the retreat (not present in any training or calibration data).",
+      "episodes": 4,
+      "recalibrated": false,
+      "identified": null,
+      "methods": {
+        "fixed_threshold": {
+          "precision": 0.5455,
+          "recall": 0.4167,
+          "f1": 0.4724,
+          "fp_per_hour": 2.5,
+          "median_delay_s": 47.0,
+          "tp_events": 5,
+          "fn_events": 7,
+          "alerts_total": 11,
+          "matched_alerts": 6,
+          "false_alerts": 5
+        },
+        "rolling_mad": {
+          "precision": 1.0,
+          "recall": 0.1667,
+          "f1": 0.2857,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 62.0,
+          "tp_events": 2,
+          "fn_events": 10,
+          "alerts_total": 2,
+          "matched_alerts": 2,
+          "false_alerts": 0
+        },
+        "isolation_forest": {
+          "precision": 0.6667,
+          "recall": 0.4167,
+          "f1": 0.5128,
+          "fp_per_hour": 1.5,
+          "median_delay_s": 25.0,
+          "tp_events": 5,
+          "fn_events": 7,
+          "alerts_total": 9,
+          "matched_alerts": 6,
+          "false_alerts": 3
+        },
+        "mineshield_hybrid": {
+          "precision": 0.7143,
+          "recall": 1.0,
+          "f1": 0.8333,
+          "fp_per_hour": 3.0,
+          "median_delay_s": 10.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 21,
+          "matched_alerts": 15,
+          "false_alerts": 6
+        },
+        "kalman_cusum": {
+          "precision": 0.8667,
+          "recall": 0.75,
+          "f1": 0.8041,
+          "fp_per_hour": 1.0,
+          "median_delay_s": 19.0,
+          "tp_events": 9,
+          "fn_events": 3,
+          "alerts_total": 15,
+          "matched_alerts": 13,
+          "false_alerts": 2
+        },
+        "mineshield_plus": {
+          "precision": 0.7391,
+          "recall": 1.0,
+          "f1": 0.85,
+          "fp_per_hour": 3.0,
+          "median_delay_s": 10.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 23,
+          "matched_alerts": 17,
+          "false_alerts": 6
+        }
+      }
+    },
+    {
+      "name": "Rising roof load",
+      "description": "Roof-load trend +60 bar/h.",
+      "episodes": 4,
+      "recalibrated": false,
+      "identified": null,
+      "methods": {
+        "fixed_threshold": {
+          "precision": 0.5,
+          "recall": 0.4167,
+          "f1": 0.4545,
+          "fp_per_hour": 2.5,
+          "median_delay_s": 28.0,
+          "tp_events": 5,
+          "fn_events": 7,
+          "alerts_total": 10,
+          "matched_alerts": 5,
+          "false_alerts": 5
+        },
+        "rolling_mad": {
+          "precision": 1.0,
+          "recall": 0.1667,
+          "f1": 0.2857,
+          "fp_per_hour": 0.0,
+          "median_delay_s": 62.0,
+          "tp_events": 2,
+          "fn_events": 10,
+          "alerts_total": 2,
+          "matched_alerts": 2,
+          "false_alerts": 0
+        },
+        "isolation_forest": {
+          "precision": 0.75,
+          "recall": 0.4167,
+          "f1": 0.5357,
+          "fp_per_hour": 1.0,
+          "median_delay_s": 26.0,
+          "tp_events": 5,
+          "fn_events": 7,
+          "alerts_total": 8,
+          "matched_alerts": 6,
+          "false_alerts": 2
+        },
+        "mineshield_hybrid": {
+          "precision": 0.7,
+          "recall": 1.0,
+          "f1": 0.8235,
+          "fp_per_hour": 3.0,
+          "median_delay_s": 8.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 20,
+          "matched_alerts": 14,
+          "false_alerts": 6
+        },
+        "kalman_cusum": {
+          "precision": 0.9167,
+          "recall": 0.75,
+          "f1": 0.825,
+          "fp_per_hour": 0.5,
+          "median_delay_s": 20.0,
+          "tp_events": 9,
+          "fn_events": 3,
+          "alerts_total": 12,
+          "matched_alerts": 11,
+          "false_alerts": 1
+        },
+        "mineshield_plus": {
+          "precision": 0.7,
+          "recall": 1.0,
+          "f1": 0.8235,
+          "fp_per_hour": 3.0,
+          "median_delay_s": 8.5,
+          "tp_events": 12,
+          "fn_events": 0,
+          "alerts_total": 20,
+          "matched_alerts": 14,
+          "false_alerts": 6
+        }
+      }
+    }
+  ],
+  "scaling": [
+    {
+      "n_shields": 12,
+      "channels": 24,
+      "hours": 1.0,
+      "false_alerts_per_hour": {
+        "fixed_threshold": 0.0,
+        "rolling_mad": 0.0,
+        "isolation_forest": 0.0,
+        "mineshield_hybrid": 0.0,
+        "kalman_cusum": 0.0,
+        "mineshield_plus": 0.0
+      }
+    },
+    {
+      "n_shields": 24,
+      "channels": 48,
+      "hours": 1.0,
+      "false_alerts_per_hour": {
+        "fixed_threshold": 0.0,
+        "rolling_mad": 0.0,
+        "isolation_forest": 1.0,
+        "mineshield_hybrid": 1.0,
+        "kalman_cusum": 0.0,
+        "mineshield_plus": 1.0
+      }
+    },
+    {
+      "n_shields": 48,
+      "channels": 96,
+      "hours": 1.0,
+      "false_alerts_per_hour": {
+        "fixed_threshold": 0.0,
+        "rolling_mad": 0.0,
+        "isolation_forest": 3.0,
+        "mineshield_hybrid": 3.0,
+        "kalman_cusum": 0.0,
+        "mineshield_plus": 3.0
+      }
+    },
+    {
+      "n_shields": 96,
+      "channels": 192,
+      "hours": 1.0,
+      "false_alerts_per_hour": {
+        "fixed_threshold": 0.0,
+        "rolling_mad": 0.0,
+        "isolation_forest": 3.0,
+        "mineshield_hybrid": 3.0,
+        "kalman_cusum": 0.0,
+        "mineshield_plus": 3.0
+      }
+    }
+  ],
+  "research_calibration": {
+    "version": "rs-0.1.0",
+    "fingerprint": "379e2b25631ec896",
+    "seeds": [
+      2200,
+      2201,
+      2202,
+      2203
+    ],
+    "hours": 4.0,
+    "h_theory": 11.587,
+    "h_empirical": 22.0,
+    "h_used": 22.0,
+    "upcrossings_per_h_at_h_used": 0.25,
+    "upcrossings_per_h_at_h_theory": 13.4888,
+    "target_false_alarms_per_h": 0.25,
+    "leak_normal_sd": 1.352782239807315e-05,
+    "leak_normal_median": -3.154919923540096e-06,
+    "n_stat": 331200
+  },
   "limitations": [
     "All results come from synthetic telemetry produced by this project's own simulator; nothing has been validated against real longwall shield-leg pressure data.",
     "The simulator's physics (roof load, setting and yield behaviour, hydraulic lag, event shapes) is simplified and illustrative, and the detectors were designed with knowledge of the same simulator, which favours them compared with real data.",
@@ -477,5 +1486,5 @@
     "config_fingerprint": "e3e2df7c109e7a82"
   },
   "config_fingerprint": "e3e2df7c109e7a82",
-  "runtime_s": 62.1
+  "runtime_s": 313.2
 }

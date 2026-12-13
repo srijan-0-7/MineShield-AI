@@ -115,6 +115,7 @@ class Frame:
     gt_label: list[str]       # (C,)
     gt_event_id: list         # (C,) str | None
     seq_start: int = 0        # seq of the first channel reading of this frame
+    retreat_m: np.ndarray | None = None   # (S,) metres advanced (geometry, never used by detectors)
 
 
 def _is_int(x: Any) -> bool:
@@ -129,7 +130,7 @@ class FaceSimulator:
     """Simulates leg pressures of ``n_shields`` powered supports with ``legs_per_shield`` legs each."""
 
     def __init__(self, cfg: dict, seed: int, n_shields: int = 12, legs_per_shield: int = 2,
-                 noise_bar: float = 2.0, load_trend_bar_per_h: float = 0.0) -> None:
+                 noise_bar: float = 2.0, load_trend_bar_per_h: float = 0.0, weighting_bar: float = 0.0) -> None:
         if not _is_int(seed) or seed < 0:
             raise ValueError(f"seed must be an integer >= 0, got {seed!r}")
         if not _is_int(n_shields) or n_shields < 1:
@@ -140,6 +141,8 @@ class FaceSimulator:
             raise ValueError(f"noise_bar must be a finite number >= 0, got {noise_bar!r}")
         if not _is_finite_real(load_trend_bar_per_h):
             raise ValueError(f"load_trend_bar_per_h must be a finite number, got {load_trend_bar_per_h!r}")
+        if not _is_finite_real(weighting_bar) or weighting_bar < 0:
+            raise ValueError(f"weighting_bar must be a finite number >= 0, got {weighting_bar!r}")
 
         self.cfg = cfg
         sc = cfg["simulator"]
@@ -200,6 +203,26 @@ class FaceSimulator:
                                               1.0 - clip, 1.0 + clip)
         self.offset_s: np.ndarray = i * self._cycle_s / S
 
+        # Periodic main-roof weighting along the retreat direction (section 2.10). Drawn from its own
+        # stream (seed + 3) so that every other random sequence is unchanged.
+        self.weighting_bar = float(weighting_bar)
+        st = cfg.get("strata", {})
+        self.web_m = float(st.get("web_m", 1.0))
+        self._w_width = float(st.get("weighting_width_m", 1.6))
+        self._w_skew = float(st.get("skew_m_per_shield", 0.0))
+        self.weighting_centres_m = np.zeros(0)
+        if self.weighting_bar > 0:
+            rng_w = np.random.default_rng(self.seed + 3)
+            lo, hi = st.get("first_weighting_m", [3.0, 8.0])
+            lam = float(st.get("weighting_interval_m", 10.0))
+            jit = float(st.get("interval_jitter", 0.0))
+            x = rng_w.uniform(float(lo), float(hi))
+            centres = []
+            while x < 2000.0:
+                centres.append(x)
+                x += lam * (1.0 + rng_w.uniform(-jit, jit))
+            self.weighting_centres_m = np.array(centres)
+
         # Dynamic state.
         self.t: float = 0.0
         self.seq: int = 0
@@ -211,6 +234,22 @@ class FaceSimulator:
         self._T = np.zeros(S)
         self._p_true: np.ndarray | None = None
         self._last_values: np.ndarray | None = None
+
+    # ------------------------------------------------------------------ strata
+    def retreat_at(self, t: float) -> np.ndarray:
+        """Distance (m) each shield has advanced by time ``t``: one web per started advance."""
+        n_adv = np.floor((t - self.offset_s) / self._cycle_s) + 1.0
+        return np.maximum(n_adv, 0.0) * self.web_m
+
+    def weighting_at(self, retreat_m: np.ndarray) -> np.ndarray:
+        """Periodic-weighting load (bar) per shield: Gaussian bumps centred on the weighting
+        positions, the front skewed slightly along the face. Constant within a cycle, so it only
+        changes when a shield advances (its legs are lowered)."""
+        if self.weighting_bar <= 0 or self.weighting_centres_m.size == 0:
+            return np.zeros(self.n_shields)
+        x = retreat_m + self._w_skew * np.arange(self.n_shields)
+        d = (x[:, None] - self.weighting_centres_m[None, :]) / self._w_width
+        return self.weighting_bar * np.exp(-0.5 * d * d).sum(axis=1)
 
     # ------------------------------------------------------------------ indexing
     def gateway_of(self, shield_idx: int) -> str:
@@ -376,6 +415,9 @@ class FaceSimulator:
         # Roof load and target pressure (2.5, 2.6).
         E, imb_factor, loss, sensor_events = self._process_effects(t)
         load = self._roof * self.k + self.load_trend_bar_per_h * t / 3600.0 + self._T + E
+        retreat = self.retreat_at(t)
+        if self.weighting_bar > 0:
+            load = load + self.weighting_at(retreat)
         growth = 1.0 - np.exp(-np.maximum(tau, 0.0) / self._tau_load)
         target = self._setting_bar + np.maximum(0.0, load[:, None] * self.leg_factor - self._setting_bar) \
             * growth[:, None]
@@ -429,6 +471,7 @@ class FaceSimulator:
         frame = Frame(
             t=t, values=m, true_values=p.copy(), states=_STATE_NAMES[state_idx].tolist(),
             time_in_state=time_in_state, gt_label=gt_label, gt_event_id=gt_event_id, seq_start=self.seq,
+            retreat_m=retreat,
         )
         self._last_values = m.copy()
         self.seq += C

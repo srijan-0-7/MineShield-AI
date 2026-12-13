@@ -40,6 +40,7 @@ def validate_sim_params(
     legs_per_shield: Any,
     noise_bar: Any,
     load_trend_bar_per_h: Any,
+    weighting_bar: Any = 0.0,
 ) -> dict[str, Any]:
     """Check user-facing simulation parameters against ``cfg["ranges"]``.
 
@@ -69,10 +70,15 @@ def validate_sim_params(
             f"load_trend_bar_per_h must be a number in [{lo}, {hi}] bar/h, got {load_trend_bar_per_h!r}"
         )
 
+    lo, hi = ranges.get("weighting_bar", [0, 80])
+    if not _is_real(weighting_bar) or not lo <= weighting_bar <= hi:
+        raise ValueError(f"weighting_bar must be a number in [{lo}, {hi}] bar, got {weighting_bar!r}")
+
     return {
         "seed": int(seed),
         "n_shields": int(n_shields),
         "legs_per_shield": int(legs_per_shield),
         "noise_bar": float(noise_bar),
         "load_trend_bar_per_h": float(load_trend_bar_per_h),
+        "weighting_bar": float(weighting_bar),
     }

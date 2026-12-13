@@ -60,7 +60,8 @@ def test_validate_sim_params_accepts_defaults(cfg):
     d = cfg["defaults"]
     out = validate_sim_params(cfg, d["seed"], d["n_shields"], d["legs_per_shield"], d["noise_bar"],
                               d["load_trend_bar_per_h"])
-    assert out == {"seed": 42, "n_shields": 12, "legs_per_shield": 2, "noise_bar": 2.0, "load_trend_bar_per_h": 0.0}
+    assert out == {"seed": 42, "n_shields": 12, "legs_per_shield": 2, "noise_bar": 2.0, "load_trend_bar_per_h": 0.0,
+                   "weighting_bar": 0.0}
     validate_sim_params(cfg, 0, 24, 4, 8, -60)
     validate_sim_params(cfg, 7, 6, 2, 0.5, 120.0)
 

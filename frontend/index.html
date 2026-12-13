@@ -1,55 +1,73 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MineShield AI</title>
-  <link rel="icon" href="data:,">
+  <title>MineShield AI · Longwall shield-pressure intelligence</title>
+  <meta name="description" content="Research prototype: physics-informed sequential detection, face-wide false-alarm control and fault isolation for longwall shield leg pressures (simulated data).">
+  <meta name="theme-color" content="#0B0F14">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7.5 5.2 13.4 12 15 6.8-1.6 12-7.5 12-15V7z' fill='%23E3B341'/%3E%3Cpath d='M10 19h12M12 15h8M14 11h4' stroke='%230B0F14' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
     <div class="brand">
-      <h1>MineShield AI</h1>
-      <p>Longwall shield pressure monitoring · research prototype</p>
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 4 7v8c0 7.5 5.2 13.4 12 15 6.8-1.6 12-7.5 12-15V7z"/><path class="logo-lines" d="M10 19h12M12 15h8M14 11h4"/></svg>
+      <div>
+        <h1>MineShield AI</h1>
+        <p>Longwall shield-pressure intelligence · research prototype</p>
+      </div>
     </div>
     <div class="chips" aria-live="polite">
-      <span class="chip" id="chip-source">Data source: SIMULATED</span>
-      <span class="chip" id="chip-time">Sim time T+00:00:00</span>
+      <span class="chip chip-sim" id="chip-source">Data source: SIMULATED</span>
+      <span class="chip num" id="chip-time">Sim time T+00:00:00</span>
       <span class="chip" id="chip-run">Paused</span>
+      <span class="chip" id="chip-method" title="Live detection method">MineShield+ · CUSUM–FDR</span>
       <span class="chip" id="chip-model">Model: IsolationForest · ready</span>
       <span class="chip" id="chip-alerts">Active alerts 0</span>
     </div>
   </header>
   <div class="disclaimer" id="disclaimer"></div>
+  <div class="boot" id="boot" role="status" aria-live="polite" hidden>
+    <span class="spinner" aria-hidden="true"></span>
+    <div>
+      <b>Starting MineShield in your browser</b>
+      <div id="boot-text">Loading…</div>
+      <div class="hint">The full Python backend (simulator, detectors, analytics) runs locally in this tab with Pyodide. The first visit downloads about 30 MB; later visits use the browser cache.</div>
+    </div>
+  </div>
   <div class="banner hidden" id="err-banner" role="alert">
     <span id="err-text"></span>
-    <button id="err-retry">Retry</button>
+    <button id="err-retry" class="btn">Retry</button>
   </div>
 
   <nav class="tabs" role="tablist" aria-label="Views">
     <button class="tab" role="tab" data-tab="live" aria-selected="true">Live monitor</button>
+    <button class="tab" role="tab" data-tab="research" aria-selected="false">Research analytics</button>
     <button class="tab" role="tab" data-tab="eval" aria-selected="false">Evaluation</button>
     <button class="tab" role="tab" data-tab="method" aria-selected="false">Method &amp; limits</button>
   </nav>
 
-  <main>
+  <main id="main">
     <!-- ================= Live monitor ================= -->
     <div class="view live" id="view-live" data-view="live">
-      <div class="col">
+      <aside class="rail">
         <section class="panel" aria-labelledby="h-sim">
-          <h2 id="h-sim">Simulation control</h2>
+          <h2 id="h-sim">Simulation</h2>
           <div class="row">
-            <button id="btn-run" class="primary" aria-pressed="false">Start</button>
-            <button id="btn-step">Step</button>
-            <button id="btn-reset">Reset</button>
+            <button id="btn-run" class="btn primary" aria-pressed="false">Start</button>
+            <button id="btn-step" class="btn">Step</button>
+            <button id="btn-reset" class="btn">Reset</button>
           </div>
-          <div class="field" style="margin-top:8px">
-            <label for="speed">Speed (sim steps per poll)</label>
+          <div class="field" style="margin-top:10px">
+            <label for="speed">Speed</label>
             <select id="speed"></select>
           </div>
-          <hr class="divider">
-          <h2>Reset parameters</h2>
+        </section>
+
+        <section class="panel" aria-labelledby="h-params">
+          <h2 id="h-params">Face conditions</h2>
           <p class="sub">Applied when Reset is pressed.</p>
           <div class="grid2">
             <div class="field"><label for="p-seed">Seed</label><input id="p-seed" type="number" step="1"></div>
@@ -58,11 +76,14 @@
               <select id="p-legs"><option value="2">2</option><option value="4">4</option></select>
             </div>
             <div class="field"><label for="p-noise">Sensor noise (bar)</label><input id="p-noise" type="number" step="0.1" min="0.5" max="8"></div>
-            <div class="field" style="grid-column: 1 / -1"><label for="p-trend">Roof-load trend (bar/h)</label><input id="p-trend" type="number" step="1" min="-60" max="120"></div>
+            <div class="field"><label for="p-trend">Roof-load trend (bar/h)</label><input id="p-trend" type="number" step="1" min="-60" max="120"></div>
+            <div class="field"><label for="p-weight" title="Amplitude of periodic main-roof weighting along the retreat">Periodic weighting (bar)</label><input id="p-weight" type="number" step="1" min="0" max="80"></div>
           </div>
           <div class="msg-err" id="p-msg" role="alert"></div>
-          <hr class="divider">
-          <h2>Inject event</h2>
+        </section>
+
+        <section class="panel" aria-labelledby="h-inject">
+          <h2 id="h-inject">Inject event</h2>
           <div class="stack">
             <div class="field"><label for="ev-type">Event type</label><select id="ev-type"></select></div>
             <div class="grid2">
@@ -74,59 +95,103 @@
               <div class="field"><label for="ev-dur">Duration (s)</label><input id="ev-dur" type="number" step="1" min="1"></div>
             </div>
             <div class="hint" id="ev-scope"></div>
-            <div class="row"><button id="btn-inject" class="primary">Inject</button></div>
+            <div class="row"><button id="btn-inject" class="btn primary">Inject event</button></div>
             <div class="small" id="ev-msg" role="status"></div>
           </div>
-          <hr class="divider">
-          <h2>Export</h2>
-          <div class="row">
-            <a id="lnk-exp" href="#" download>Experiment JSON</a>
-            <span class="muted">·</span>
-            <a id="lnk-tel" href="#" download>Telemetry CSV</a>
-          </div>
-          <p class="hint">Current run: injected events, alerts with evidence, and labelled telemetry.</p>
         </section>
-      </div>
 
-      <div class="col">
-        <section class="panel" aria-labelledby="h-face">
-          <div class="row" style="justify-content:space-between">
-            <h2 id="h-face">Longwall face (schematic)</h2>
-            <label class="field inline">Colour by
-              <select id="face-color">
-                <option value="status">Status</option>
-                <option value="dev">Pressure deviation</option>
-                <option value="ai">AI score</option>
-              </select>
-            </label>
+        <section class="panel" aria-labelledby="h-export">
+          <h2 id="h-export">Export</h2>
+          <div class="row">
+            <a class="link" id="lnk-exp" href="#" download>Experiment JSON</a>
+            <a class="link" id="lnk-tel" href="#" download>Telemetry CSV</a>
           </div>
-          <div class="face-tiles" id="face-tiles"></div>
-          <div class="legend" id="face-legend"></div>
-          <p class="hint">Schematic representation, not a surveyed mine layout.</p>
+          <p class="hint">Injected events, alerts with evidence, and labelled telemetry of the current run.</p>
         </section>
+      </aside>
+
+      <div class="stage">
+        <section class="panel sim-panel" aria-labelledby="h-face">
+          <div class="panel-head">
+            <div>
+              <h2 id="h-face">Longwall face · live simulation</h2>
+              <p class="sub">Plan view. Supports advance one web behind the shearer; leg colour is measured pressure. Click a support to inspect it.</p>
+            </div>
+            <div class="legend-inline" id="sim-legend"></div>
+          </div>
+          <canvas id="face-canvas" class="face-canvas" aria-label="Animated plan view of the longwall face"></canvas>
+          <div class="sim-foot">
+            <div class="kpis" id="sim-kpis"></div>
+          </div>
+        </section>
+
+        <div class="stage-row">
+          <section class="panel" aria-labelledby="h-section">
+            <div class="panel-head">
+              <h2 id="h-section">Support section · <span id="section-id">S01</span></h2>
+            </div>
+            <canvas id="section-canvas" class="section-canvas" aria-label="Animated side elevation of the selected support"></canvas>
+            <div class="readout" id="readout"></div>
+          </section>
+          <section class="panel" aria-labelledby="h-face2">
+            <div class="panel-head">
+              <h2 id="h-face2">Face status</h2>
+              <label class="field inline">Colour by
+                <select id="face-color">
+                  <option value="status">Status</option>
+                  <option value="dev">Pressure deviation</option>
+                  <option value="ai">AI score</option>
+                  <option value="cusum">CUSUM evidence</option>
+                  <option value="yield">Yield probability (10 min)</option>
+                </select>
+              </label>
+            </div>
+            <div class="face-tiles" id="face-tiles"></div>
+            <div class="legend" id="face-legend"></div>
+          </section>
+        </div>
 
         <section class="panel" aria-labelledby="shield-title">
-          <div class="row" style="justify-content:space-between">
+          <div class="panel-head">
             <h2 id="shield-title">Shield S01 — leg pressures</h2>
-            <label class="field inline"><input type="checkbox" id="show-gt"> Show ground-truth events</label>
+            <label class="field inline check"><input type="checkbox" id="show-gt"> Show ground-truth events</label>
           </div>
           <div id="chart-legs"></div>
-          <p class="sub" style="margin-top:8px">AI anomaly score per shield (max over legs)</p>
-          <div id="chart-ai"></div>
-          <div class="readout" id="readout"></div>
+          <div class="two">
+            <div>
+              <p class="sub chart-cap">Sequential evidence · CUSUM statistic per leg against the calibrated threshold h</p>
+              <div id="chart-cusum"></div>
+            </div>
+            <div>
+              <p class="sub chart-cap">AI anomaly score (max over legs) · 1.0 = calibrated threshold</p>
+              <div id="chart-ai"></div>
+            </div>
+          </div>
         </section>
 
-        <section class="panel" aria-labelledby="h-heat">
-          <h2 id="h-heat">Face pressure heatmap (shield mean, last 300 s)</h2>
-          <p class="sub">Click a column to select that shield. Newest time at top.</p>
-          <div id="chart-heat"></div>
-        </section>
+        <div class="stage-row">
+          <section class="panel" aria-labelledby="h-heat">
+            <h2 id="h-heat">Face pressure heatmap · shield mean, last 300 s</h2>
+            <p class="sub">Click a column to select that shield. Newest time at the top.</p>
+            <div id="chart-heat"></div>
+          </section>
+          <section class="panel" aria-labelledby="h-fdr">
+            <h2 id="h-fdr">Face-wide false-discovery control</h2>
+            <p class="sub" id="fdr-sub">Conformal p-value of each leg's CUSUM statistic; Benjamini–Hochberg across the face.</p>
+            <div id="chart-fdr"></div>
+          </section>
+        </div>
       </div>
 
-      <div class="col">
+      <aside class="rail right">
         <section class="panel" aria-labelledby="h-alerts">
           <h2 id="h-alerts">Alerts</h2>
           <div id="alerts-list"></div>
+        </section>
+        <section class="panel" aria-labelledby="h-health">
+          <h2 id="h-health">Leg health &amp; yield risk</h2>
+          <p class="sub">Leak coefficient k from the physics residual slope; P(yield) from the first-passage law.</p>
+          <div id="health"></div>
         </section>
         <section class="panel" aria-labelledby="h-dev">
           <h2 id="h-dev">Telemetry devices</h2>
@@ -136,85 +201,166 @@
           <summary>Injected events (ground truth) — hidden for blind demo</summary>
           <div id="gt-list" style="margin-top:8px"></div>
         </details>
+      </aside>
+    </div>
+
+    <!-- ================= Research analytics ================= -->
+    <div class="view" id="view-research" data-view="research" hidden>
+      <div class="research-head">
+        <div>
+          <h2 class="view-title">Research analytics</h2>
+          <p class="muted">Ground-control analytics of the running face. Values refresh while this tab is open.</p>
+        </div>
+        <button id="btn-research-refresh" class="btn">Refresh now</button>
+      </div>
+      <div class="research-grid">
+        <section class="panel wide" aria-labelledby="h-roof">
+          <div class="panel-head">
+            <div>
+              <h2 id="h-roof">Roof-load map of the panel</h2>
+              <p class="sub">Gaussian-process (kriging) interpolation of every completed cycle's time-weighted average pressure over shield × retreat position.</p>
+            </div>
+          </div>
+          <div class="kpis compact" id="roof-kpis" style="margin:4px 0 12px"></div>
+          <div class="two wide-left">
+            <div id="chart-roof"></div>
+            <div>
+              <p class="sub chart-cap">Face-average profile along the retreat with detected periodic weightings</p>
+              <div id="chart-profile"></div>
+              <div id="roof-note" class="hint"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="h-cycles">
+          <h2 id="h-cycles">Support cycles · functional data analysis</h2>
+          <p class="sub">Each set → loaded → advance cycle resampled to 64 points; T² and SPE against the functional PCA of earlier cycles.</p>
+          <div class="kpis compact" id="cyc-kpis"></div>
+          <div id="chart-curves"></div>
+          <div id="chart-fpca"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="h-cyc-table">
+          <h2 id="h-cyc-table">Recent cycles</h2>
+          <p class="sub">TWAP = time-weighted average pressure. Loading type from the slope of the late loaded phase.</p>
+          <div class="scroll tall" id="cyc-table"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="h-arl">
+          <h2 id="h-arl">Sequential test design</h2>
+          <p class="sub">Siegmund's approximation of the CUSUM run lengths: ARL₀ (between false alarms) and ARL₁ (detection delay) against the threshold h.</p>
+          <div id="chart-arl"></div>
+          <div id="calib-table"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="h-sig">
+          <h2 id="h-sig">Fault-signature matrix</h2>
+          <p class="sub">Parity-space isolation: binary residuals are matched to each hypothesis (● required, ○ must be absent, · don't care).</p>
+          <div class="scroll" id="sig-table"></div>
+        </section>
       </div>
     </div>
 
     <!-- ================= Evaluation ================= -->
     <div class="view" id="view-eval" data-view="eval" hidden>
-      <div class="row" style="justify-content:space-between; margin-bottom:12px">
-        <div id="eval-setup" class="muted small"></div>
-        <button id="btn-eval-run" class="primary">Run evaluation</button>
+      <div class="research-head">
+        <div>
+          <h2 class="view-title">Held-out evaluation</h2>
+          <div id="eval-setup" class="muted small"></div>
+        </div>
+        <button id="btn-eval-run" class="btn primary">Run evaluation</button>
       </div>
       <div id="eval-body"></div>
     </div>
 
     <!-- ================= Method and limits ================= -->
     <div class="view" id="view-method" data-view="method" hidden>
-      <div class="stack" style="gap:12px">
-        <section class="panel">
+      <div class="method">
+        <section class="panel wide">
           <h2>Pipeline</h2>
           <div class="pipeline">
-            <div class="stage"><b>Simulator</b>Roof load + hydraulic model</div><div class="arrow">→</div>
-            <div class="stage"><b>Telemetry validation</b>Schema, quality flags</div><div class="arrow">→</div>
-            <div class="stage"><b>Features</b>Deviation, gradients, imbalance</div><div class="arrow">→</div>
-            <div class="stage"><b>Engineering rules</b>Limits and persistence</div><div class="arrow">→</div>
-            <div class="stage"><b>Isolation Forest</b>Normalised anomaly score</div><div class="arrow">→</div>
-            <div class="stage"><b>Event correlation</b>Explanation across channels</div><div class="arrow">→</div>
-            <div class="stage"><b>Alert prioritisation</b>Score 0–100, not a probability</div><div class="arrow">→</div>
-            <div class="stage"><b>Dashboard / Evaluation</b>Review and held-out tests</div>
+            <div class="stage-box"><b>Simulator</b>Roof load, weighting, hydraulics</div><div class="arrow">→</div>
+            <div class="stage-box"><b>Telemetry validation</b>Schema, quality flags</div><div class="arrow">→</div>
+            <div class="stage-box"><b>Features</b>Deviation, gradients, imbalance</div><div class="arrow">→</div>
+            <div class="stage-box accent"><b>Kalman filter</b>Physics model per leg</div><div class="arrow">→</div>
+            <div class="stage-box accent"><b>CUSUM + conformal FDR</b>Face-wide error control</div><div class="arrow">→</div>
+            <div class="stage-box"><b>Rules + Isolation Forest</b>Limits, sensor faults, AI score</div><div class="arrow">→</div>
+            <div class="stage-box accent"><b>Fault isolation</b>Parity-space signatures</div><div class="arrow">→</div>
+            <div class="stage-box"><b>Alerts</b>Explained, prioritised</div>
           </div>
         </section>
 
         <section class="panel">
+          <h2>1 · Physics-informed state-space model</h2>
+          <p class="doc-p">Each leg is a two-state Kalman filter. The measurement is the engineering setting curve, where τ is the time since the shield was set:</p>
+          <div class="eq">y<sub>k</sub> = P<sub>set</sub>·e(τ) + (ℓ<sub>k</sub> + T<sub>k</sub>)·(1 − e(τ)) + v<sub>k</sub>,  e(τ) = exp(−(τ − τ<sub>hyd</sub>)/τ<sub>load</sub>)</div>
+          <p class="doc-p">ℓ is the equilibrium load level (random walk, variance q<sub>ℓ</sub>). T is a decaying transient, T<sub>k+1</sub> = φ·T<sub>k</sub> + w, so normal roof-load kicks are part of the nominal model and do not raise alarms. The measurement-noise scale is estimated online from second differences, without knowing the simulator's setting.</p>
+        </section>
+        <section class="panel">
+          <h2>2 · Quickest change detection</h2>
+          <p class="doc-p">A robust two-sided CUSUM runs on the standardised innovations z = ν/√S (clipped at ±c):</p>
+          <div class="eq">g<sup>+</sup><sub>k</sub> = max(0, g<sup>+</sup><sub>k−1</sub> + z<sub>k</sub> − κ),  g<sup>−</sup><sub>k</sub> = max(0, g<sup>−</sup><sub>k−1</sub> − z<sub>k</sub> − κ)</div>
+          <p class="doc-p">CUSUM minimises the worst-case detection delay for a given false-alarm rate (Lorden 1971; Moustakides 1986). Siegmund's approximation links the threshold to the run length between false alarms:</p>
+          <div class="eq">ARL₀ ≈ (e<sup>2κb</sup> − 2κb − 1)/(2κ²),  b = h + 1.166</div>
+          <p class="doc-p">The threshold used is calibrated on normal episodes for the target rate, and the theoretical value is shown next to it. The change point is estimated as the last time the statistic was zero. After an alarm the filter restarts.</p>
+        </section>
+        <section class="panel">
+          <h2>3 · Face-wide false-alarm control</h2>
+          <p class="doc-p">Each leg's statistic becomes a conformal p-value against normal calibration data. Beyond the empirical range it uses the exponential tail of a reflected random walk (θ = 2κ for Gaussian increments):</p>
+          <div class="eq">p(s) = (1 + #{cal ≥ s})/(n + 1),  p(s) ≈ p<sub>u</sub>·e<sup>−θ̂(s−u)</sup> for s &gt; u</div>
+          <p class="doc-p">Benjamini–Hochberg across all channels at each sample then keeps the face-wide probability of a false trigger at α under the global null. A face of 200 supports therefore does not raise 8× the false alarms of a face of 24.</p>
+        </section>
+        <section class="panel">
+          <h2>4 · Leg health and yield risk</h2>
+          <p class="doc-p">Leak coefficient from the loaded-phase slope minus the slope the physics model predicts, under laminar leakage dP/dt = −k·P:</p>
+          <div class="eq">k̂ = −(b<sub>obs</sub> − b<sub>model</sub>) / P̄</div>
+          <p class="doc-p">Probability that a leg reaches the yield valve within h seconds, for Brownian motion with drift μ and diffusion σ (inverse-Gaussian first passage). The drift's estimation uncertainty is integrated out by Gauss–Hermite quadrature:</p>
+          <div class="eq">P(T<sub>D</sub> ≤ h) = Φ((μh − D)/σ√h) + e<sup>2μD/σ²</sup>·Φ((−D − μh)/σ√h)</div>
+          <p class="hint">This is the probability of reaching the yield-valve pressure, never a probability of roof failure.</p>
+        </section>
+        <section class="panel">
+          <h2>5 · Fault isolation</h2>
+          <p class="doc-p">The redundancy between the legs of a support, its neighbours and the filter innovations gives a residual vector (own, siblings, leg parity, neighbour parity, spatial extent, flat output, jump, missing, gateway). Matching it against a fault-signature matrix separates:</p>
+          <ul class="tight">
+            <li>sensor faults;</li>
+            <li>single-leg hydraulic faults;</li>
+            <li>local roof loading;</li>
+            <li>regional roof loading;</li>
+            <li>telemetry loss.</li>
+          </ul>
+          <p class="doc-p">MineShield+ also uses the isolation in correlation: an alert isolated to one leg circuit does not absorb neighbouring supports.</p>
+        </section>
+        <section class="panel">
+          <h2>6 · Ground-control analytics</h2>
+          <p class="doc-p">Each support cycle gives:</p>
+          <ul class="tight">
+            <li>setting pressure and final pressure;</li>
+            <li>time-weighted average pressure (TWAP);</li>
+            <li>loading type (rising, level or falling).</li>
+          </ul>
+          <p class="doc-p">Functional PCA of the cycle curves flags whole-cycle anomalies, using T² and SPE with robust log-scale limits. TWAP over shield × retreat is kriged into a roof-load map. Periodic main-roof weighting is found from peaks of the face profile and a least-squares periodogram, and the next weighting position is forecast from the mean interval.</p>
+        </section>
+
+        <section class="panel wide">
           <h2>Engineering model</h2>
-          <p class="doc-p">Hydraulic leg force is modelled as F = P × A, where P is leg pressure and A is the piston area. 1 bar = 10<sup>5</sup> Pa, so F [MN] = P [bar] × 10<sup>5</sup> × A / 10<sup>6</sup>.</p>
-          <p class="doc-p">Piston area in configuration: <span class="num" id="m-area"></span> m².
-            Example: 300 bar × A = <span class="num" id="m-ex"></span> MN.</p>
-          <p class="doc-p">Setting pressure is the pressure the shield is re-set to when it takes roof load. Yield is where the leg's yield (relief) valve opens; the model caps leg pressure there.</p>
-          <p class="doc-p">Each shield repeats a cycle: <b>advancing</b> (legs lowered, ~10 s), <b>setting</b> (pressure builds from the setting pressure towards the roof load, 120 s) and <b>loaded</b>. Roof load varies along the face and over time; the hydraulic response is a first-order lag; measurements add noise and quantisation. Pressure and gradient rules are suppressed while a shield is advancing, so its normal pressure drop is not alarmed.</p>
-          <p class="doc-p">The Isolation Forest is trained on normal-only synthetic data (seeds 1000–1004). Its alert threshold (score 1.0) and the 5-sample persistence were chosen on separate tuning episodes (seeds 2100–2107, <span class="num">python -m mineshield.tuning</span>); the test seeds (3000+) were never used for tuning.</p>
-          <h2 style="margin-top:12px">Illustrative limits</h2>
+          <p class="doc-p">Hydraulic leg force is modelled as F = P × A, where P is leg pressure and A is the piston area. 1 bar = 10<sup>5</sup> Pa, so F [MN] = P [bar] × 10<sup>5</sup> × A / 10<sup>6</sup>. Piston area in the configuration: <span class="num" id="m-area"></span> m². Example: 300 bar × A = <span class="num" id="m-ex"></span> MN.</p>
+          <p class="doc-p">Each shield repeats a cycle:</p>
+          <ul class="tight">
+            <li><b>Advancing:</b> legs lowered, about 10 s.</li>
+            <li><b>Setting:</b> pressure builds from the setting pressure towards the roof load, 120 s.</li>
+            <li><b>Loaded.</b></li>
+          </ul>
+          <p class="doc-p">Each advance moves the support one web (1 m) towards the coal. Periodic main-roof weighting raises the roof load at roughly regular intervals of retreat.</p>
+          <h3 class="h3">Illustrative limits</h3>
           <div class="scroll"><table class="tbl" id="m-limits"></table></div>
           <p class="hint">Illustrative values, not equipment specifications.</p>
         </section>
 
-        <div class="three">
-          <section class="panel">
-            <h2>Simulated</h2>
-            <ul>
-              <li>Roof load</li>
-              <li>Hydraulic response</li>
-              <li>Leg pressures</li>
-              <li>Faults</li>
-              <li>Telemetry loss</li>
-            </ul>
-          </section>
-          <section class="panel">
-            <h2>Measured (in this prototype)</h2>
-            <ul>
-              <li>Detector outputs</li>
-              <li>Alert timing</li>
-              <li>Precision and recall on synthetic held-out data</li>
-              <li>Software processing time</li>
-            </ul>
-          </section>
-          <section class="panel">
-            <h2>Not validated</h2>
-            <ul>
-              <li>Real mine behaviour</li>
-              <li>Real sensor characteristics</li>
-              <li>Geomechanics</li>
-              <li>End-to-end underground latency</li>
-            </ul>
-          </section>
-        </div>
+        <section class="panel"><h2>Simulated</h2><ul><li>Roof load, periodic weighting</li><li>Hydraulic response</li><li>Leg pressures</li><li>Faults</li><li>Telemetry loss</li></ul></section>
+        <section class="panel"><h2>Measured (in this prototype)</h2><ul><li>Detector outputs and alert timing</li><li>Precision and recall on synthetic held-out data</li><li>Robustness under simulator shift</li><li>False alerts against face length</li><li>Processing time</li></ul></section>
+        <section class="panel"><h2>Not validated</h2><ul><li>Real mine behaviour</li><li>Real sensor characteristics</li><li>Geomechanics and weighting intervals</li><li>End-to-end underground latency</li></ul></section>
 
-        <section class="panel">
-          <h2>Deferred after MVP</h2>
-          <p class="doc-p">Short-horizon forecasting · MQTT adapter · physical sensor adapter · productivity analysis · 3-D digital twin.</p>
-        </section>
-
-        <section class="panel">
+        <section class="panel wide">
           <h2>Disclaimer</h2>
           <p class="doc-p" id="m-disclaimer"></p>
         </section>
@@ -224,11 +370,9 @@
 
   <div class="drawer-bg" id="drawer-bg"></div>
   <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
-    <div class="row" style="justify-content:space-between; align-items:flex-start; margin-bottom:12px">
-      <div>
-        <h2 id="drawer-title" style="margin:0; font-size:15px">Alert</h2>
-      </div>
-      <button id="drawer-close">Close (Esc)</button>
+    <div class="drawer-head">
+      <h2 id="drawer-title">Alert</h2>
+      <button id="drawer-close" class="btn">Close (Esc)</button>
     </div>
     <div id="drawer-body"></div>
   </aside>

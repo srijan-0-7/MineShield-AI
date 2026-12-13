@@ -72,9 +72,9 @@ def test_config_matches_contract(client):
     assert c["piston_area_m2"] == 0.0804
     assert c["units"] == {"pressure": "bar", "force": "MN", "time": "s"}
     assert c["defaults"] == {"seed": 42, "n_shields": 12, "legs_per_shield": 2, "noise_bar": 2.0,
-                             "load_trend_bar_per_h": 0}
+                             "load_trend_bar_per_h": 0, "weighting_bar": 15}
     assert c["event_types"] == EVENT_TYPES and len(c["event_types"]) == 9
-    assert [s["steps"] for s in c["speeds"]] == [1, 2, 5, 10, 15] and c["poll_ms"] == 500
+    assert [s["steps"] for s in c["speeds"]] == [1, 2, 5, 10, 15, 30, 60] and c["poll_ms"] == 500
 
 
 def test_startup_state_has_first_sample(client):
@@ -248,7 +248,7 @@ def test_evaluation_endpoints(client, results_path):
         lock.release()
     res = jpost(client, "/api/evaluation/run")
     assert res["available"] is True and [m["id"] for m in res["methods"]] == [
-        "fixed_threshold", "rolling_mad", "isolation_forest", "mineshield_hybrid"]
+        "fixed_threshold", "rolling_mad", "isolation_forest", "mineshield_hybrid", "kalman_cusum", "mineshield_plus"]
     assert results_path.exists()
     assert jget(client, "/api/evaluation") == res
 
@@ -259,3 +259,29 @@ def test_frontend_is_served(client):
     assert "<html" in r.text.lower()
     assert client.get("/api.js").status_code == 200
     assert client.get("/api/does-not-exist").status_code == 404
+
+
+def test_research_endpoints(client):
+    jpost(client, "/api/sim/reset", {"seed": 5, "weighting_bar": 20})
+    for _ in range(12):
+        st = jpost(client, "/api/sim/step", {"steps": 60, "shield": "S01", "window_s": 120})
+    r = st["research"]
+    assert r["method"] == "mineshield_plus" and r["h"] > 0
+    assert len(r["stat"]) == len(r["pval"]) == st["counts"]["channels_monitored"]
+    assert len(r["yield"]) == len(st["shields"])
+    assert set(r["series"]["stat"]) == {"S01-L1", "S01-L2"}
+    g = st["geometry"]
+    assert len(g["retreat_m"]) == len(st["shields"]) and g["weighting_bar"] == 20
+    info = jget(client, "/api/research/info")
+    assert info["h_used"] > 0 and len(info["arl_curve"]) > 10
+    assert set(info["fdi"]["signatures"]) >= {"leg_hydraulic_fault", "sensor_stuck", "telemetry_loss"}
+    cyc = jget(client, "/api/research/cycles")
+    assert cyc["available"] is True and cyc["n_cycles"] >= 1
+    roof = jget(client, "/api/research/roofmap")
+    assert "available" in roof
+    if roof["available"]:
+        assert len(roof["mean_bar"]) == len(roof["retreat_m"]) and len(roof["mean_bar"][0]) == len(roof["shields"])
+
+
+def test_reset_rejects_out_of_range_weighting(client):
+    jpost(client, "/api/sim/reset", {"weighting_bar": 500}, status=422)

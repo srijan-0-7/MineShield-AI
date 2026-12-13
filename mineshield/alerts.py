@@ -37,7 +37,9 @@ RULE_WEIGHTS: dict[str, float] = {
     "high_pressure": 1.0,
     "telemetry_loss": 0.7,
     "rapid_rise": 0.9,
+    "cusum_rise": 0.85,
     "rapid_drop": 0.8,
+    "cusum_drop": 0.8,
     "low_pressure": 0.8,
     "leg_imbalance": 0.6,
     "persistent_deviation": 0.6,
@@ -54,6 +56,8 @@ RULE_TITLES: dict[str, str] = {
     "low_pressure": "Low pressure while loaded",
     "rapid_rise": "Rapid pressure rise",
     "rapid_drop": "Leak-like pressure decay",
+    "cusum_rise": "Sustained rise above physics-model prediction",
+    "cusum_drop": "Sustained decay below physics-model prediction",
     "leg_imbalance": "Leg pressure imbalance",
     "persistent_deviation": "Persistent deviation from shield baseline",
     "ai_anomaly": "AI-detected abnormal pressure pattern",
@@ -91,6 +95,9 @@ _RULE_STEPS: dict[str, list[str]] = {
     "rapid_drop": ["Inspect the leg circuit for leakage (hoses, fittings, leg seals, check valve)"],
     "leg_imbalance": ["Compare the individual leg pressures and inspect canopy/base contact for uneven loading"],
     "persistent_deviation": ["Compare the current pressure with the shield's earlier loaded cycles"],
+    "cusum_rise": ["Review the estimated change point and the load trend of this and the adjacent shields"],
+    "cusum_drop": ["Inspect the leg circuit for leakage (hoses, fittings, leg seals, check valve); "
+                   "compare the leak coefficient with the shield's other legs"],
     "mad_anomaly": ["Review the pressure trend of the flagged channels"],
     "ai_anomaly": ["Review the pressure trend and feature values of the flagged channels"],
     "sensor_stuck": [
@@ -236,6 +243,7 @@ class Alert:
         self.features_t: float | None = None
         self.missing_frac: dict[int, float] = {}
         self.n_triggers = 0
+        self.research: dict[str, Any] = {}       # research-layer snapshot (isolation, change point)
         self._meta = meta
 
     @staticmethod
@@ -301,6 +309,7 @@ class Alert:
             "priority": self.priority,
             "rules": self.sorted_rules(),
             "ai_score_max": _num(self.ai_score_max, 3),
+            "hypothesis": ((self.research or {}).get("isolation") or {}).get("hypothesis"),
         }
 
 
@@ -313,13 +322,16 @@ class AlertCorrelator:
     works directly. ``use_suppression=False`` disables sensor-first suppression (baselines).
     """
 
-    def __init__(self, sim_meta: Any, cfg: dict, use_suppression: bool = True):
+    def __init__(self, sim_meta: Any, cfg: dict, use_suppression: bool = True, isolation_aware: bool = False):
         ac = cfg["alerts"]
         rc = cfg["rules"]
         self.close_after_s = float(ac["close_after_s"])
         self.sensor_suppress_s = float(ac["sensor_suppress_s"])
         self.adjacent_merge = int(ac["adjacent_merge"])
         self.use_suppression = bool(use_suppression)
+        # Physics-aware correlation: a process alert isolated to a single leg circuit does not absorb
+        # adjacent shields (a leg hydraulic fault does not spread to the neighbouring support).
+        self.isolation_aware = bool(isolation_aware)
         self.match_grace_s = float(cfg.get("evaluation", {}).get("match_grace_s", 0.0))
         spg = int(cfg.get("simulator", {}).get("shields_per_gateway", 6))
         self.meta = _Meta(sim_meta, spg)
@@ -443,17 +455,25 @@ class AlertCorrelator:
         if cat == "process":
             best, best_key = None, None
             for a in cands:
+                if not self._mergeable(a):
+                    continue
                 d = min(abs(s - x) for x in a.shields)
                 if d <= self.adjacent_merge and (best_key is None or (d, a.opened_t) < best_key):
                     best, best_key = a, (d, a.opened_t)
             return best
         return None
 
+    def _mergeable(self, a: Alert) -> bool:
+        if not self.isolation_aware:
+            return True
+        iso = (a.research or {}).get("isolation") or {}
+        return iso.get("hypothesis") != "leg_hydraulic_fault"
+
     def _merge_adjacent(self, alert: Alert, s: int) -> Alert:
         """If shield ``s`` is also within ``adjacent_merge`` of other active process alerts, merge
         the newer alerts into the oldest one and return the survivor."""
         others = [a for a in self._active
-                  if a is not alert and a.category == "process" and a.shields
+                  if a is not alert and a.category == "process" and a.shields and self._mergeable(a)
                   and min(abs(s - x) for x in a.shields) <= self.adjacent_merge]
         if not others:
             return alert
@@ -597,6 +617,7 @@ class AlertCorrelator:
         d["verification_steps"] = self._verification_steps(a)
         d["uncertainty"] = self._uncertainty(a, dq)
         d["priority_formula"] = PRIORITY_FORMULA
+        d["research"] = _clean(a.research) if a.research else None
         t0 = max(0.0, a.opened_t - SERIES_PRE_S)
         t1 = max(t0, min(a.last_t + SERIES_POST_S, float(now_t)))
         d["window"] = [t0, t1]
@@ -657,6 +678,15 @@ class AlertCorrelator:
         if rule == "persistent_deviation":
             return (f"Leg {ch} of shield {sh} was {o:+.1f} bar away from its own baseline in the current loaded "
                     f"run at {when}, beyond the configured {th:.0f} bar for at least {x['deviation_persist']:g} s.")
+        if rule in ("cusum_rise", "cusum_drop"):
+            word = "above" if rule == "cusum_rise" else "below"
+            cp = (a.research or {}).get("change_point") or {}
+            extra = ""
+            if cp.get("onset_t") is not None and cp.get("shift_bar") is not None:
+                extra = (f" The estimated change point is {fmt_t(cp['onset_t'])}, with a mean innovation of "
+                         f"{cp['shift_bar']:+.1f} bar since then.")
+            return (f"Leg {ch} of shield {sh} ran persistently {word} the physics-model (Kalman) prediction: the "
+                    f"CUSUM statistic reached {o:.1f} at {when}, beyond the calibrated threshold {th:.1f}." + extra)
         if rule == "mad_anomaly":
             return (f"Leg {ch} of shield {sh} reached a robust z-score of {o:+.1f} against its "
                     f"{x['mad_window']:g}-s rolling median at {when}, beyond the configured {th:.1f}.")

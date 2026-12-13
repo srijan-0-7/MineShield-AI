@@ -51,7 +51,7 @@ def test_pipeline_runs_four_heads_on_one_feature_frame():
     assert pipe.correlator is pipe.heads["fixed_threshold"].correlator
     assert pipe.heads["mineshield_hybrid"].correlator.use_suppression is True
     assert all(not pipe.heads[m].correlator.use_suppression for m in METHODS[:3])
-    assert len({id(h.correlator) for h in pipe.heads.values()}) == 4
+    assert len({id(h.correlator) for h in pipe.heads.values()}) == len(METHODS) == 6
     for _ in range(460):
         fr = sim.step()
         res = pipe.process(fr.values, fr.states, fr.time_in_state, fr.t)

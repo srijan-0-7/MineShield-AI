@@ -32,6 +32,8 @@ RULE_CATEGORY: dict[str, str] = {
     "telemetry_loss": "telemetry",
     "mad_anomaly": "process",
     "ai_anomaly": "process",
+    "cusum_rise": "process",
+    "cusum_drop": "process",
 }
 
 RULE_DESCRIPTIONS: dict[str, str] = {
@@ -47,6 +49,8 @@ RULE_DESCRIPTIONS: dict[str, str] = {
     "telemetry_loss": "Every channel of the gateway missing",
     "mad_anomaly": "Robust z-score against the rolling median (MAD scale)",
     "ai_anomaly": "Normalised Isolation Forest score (1.0 = calibrated threshold)",
+    "cusum_rise": "Kalman-innovation CUSUM: sustained pressure above the physics-model prediction",
+    "cusum_drop": "Kalman-innovation CUSUM: sustained pressure below the physics-model prediction",
 }
 
 HYBRID_RULES: tuple[str, ...] = (

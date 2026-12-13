@@ -20,13 +20,13 @@ from mineshield.config import load_config  # noqa: E402
 from mineshield.model import AnomalyModel, build_training_matrix  # noqa: E402
 
 SUMMARY_KEYS = {"id", "opened_t", "last_t", "active", "category", "title", "shields", "channels",
-                "severity", "priority", "rules", "ai_score_max"}
+                "severity", "priority", "rules", "ai_score_max", "hypothesis"}
 DETAIL_KEYS = SUMMARY_KEYS | {"explanation", "evidence", "features", "ai_detail", "data_quality", "neighbors",
                               "verification_steps", "uncertainty", "priority_formula", "series", "window",
-                              "matched_event"}
+                              "matched_event", "research"}
 EVENT_KEYS = {"id", "type", "label", "category", "onset_t", "end_t", "shields", "channels", "magnitude",
               "magnitude_unit", "active"}
-STATE_KEYS = {"sim", "counts", "shields", "heatmap", "series", "alerts", "events", "devices"}
+STATE_KEYS = {"sim", "counts", "shields", "heatmap", "series", "alerts", "events", "devices", "research", "geometry"}
 SHIELD_KEYS = {"id", "index", "gateway", "state", "time_in_state_s", "legs", "mean_bar", "force_MN",
                "deviation_bar", "ai_score", "status"}
 CSV_HEADER = "t_s,timestamp,seq,device_id,shield_id,channel_id,value,unit,quality,state,gt_label,gt_event_id"

@@ -9,3 +9,10 @@ __pycache__/
 # OS generated files
 .DS_Store
 Thumbs.db
+
+# computed on first run (python run.py) from the configuration
+data/research_calibration.json
+
+# static Space build output (deploy/static_space)
+static_space_build/
+node_modules/

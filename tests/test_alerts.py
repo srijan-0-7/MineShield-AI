@@ -22,10 +22,10 @@ from mineshield.rules import RULE_CATEGORY, RULE_DESCRIPTIONS, RuleEngine, Trigg
 S, L = 12, 2
 C = S * L
 SUMMARY_KEYS = {"id", "opened_t", "last_t", "active", "category", "title", "shields", "channels",
-                "severity", "priority", "rules", "ai_score_max"}
+                "severity", "priority", "rules", "ai_score_max", "hypothesis"}
 DETAIL_EXTRA_KEYS = {"explanation", "evidence", "features", "ai_detail", "data_quality", "neighbors",
                      "verification_steps", "uncertainty", "priority_formula", "series", "window",
-                     "matched_event"}
+                     "matched_event", "research"}
 EVIDENCE_KEYS = {"rule", "channel", "t", "observed", "threshold", "unit", "description"}
 
 

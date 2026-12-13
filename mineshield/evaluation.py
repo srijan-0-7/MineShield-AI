@@ -23,8 +23,9 @@ from typing import Any, Callable, Iterable, Sequence
 import numpy as np
 
 from .engine import (
-    DATA_DIR, HYBRID, METHODS, Pipeline, SimMeta, config_fingerprint, get_model, json_clean, utc_now_iso,
+    DATA_DIR, HYBRID, METHODS, PLUS, Pipeline, SimMeta, config_fingerprint, get_model, json_clean, utc_now_iso,
 )
+from .research import HYPOTHESIS_EVENTS, load_or_compute_calibration, public_calibration
 from .model import AnomalyModel
 from .simulator import EVENT_TYPES, FaceSimulator
 from .telemetry import TelemetryValidator, frame_to_readings, readings_to_vector
@@ -36,6 +37,8 @@ METHOD_LABELS: dict[str, str] = {
     "rolling_mad": "Rolling MAD (baseline)",
     "isolation_forest": "Isolation Forest only",
     "mineshield_hybrid": "MineShield hybrid (rules + AI)",
+    "kalman_cusum": "Kalman-CUSUM (physics model, sequential test)",
+    "mineshield_plus": "MineShield+ (hybrid + CUSUM with face-wide FDR)",
 }
 CATEGORIES: tuple[str, ...] = ("process", "sensor", "telemetry")
 
@@ -47,6 +50,8 @@ LONGEST_DEFAULT_DURATION_S = max(float(e["default_duration_s"]) for e in EVENT_T
 MAGNITUDE_JITTER = (0.7, 1.3)
 
 DIFFICULT_SEED_START = 4000
+SCALING_SEED_START = 6000
+RECAL_SEED_START = 7200   # normal-only episodes the twin is re-identified from
 DIFFICULT_EPISODE_S = 1200.0
 DIFFICULT_EARLIEST_ONSET_S = 300.0
 LOADED_SETTLE_S = 60.0   # difficult-case onsets: >= 60 s into a loaded phase (baselines established)
@@ -210,7 +215,8 @@ def place_events(sim: FaceSimulator, seed: int, n_slots: int, counter: int) -> i
 
 
 def run_episode(sim: FaceSimulator, cfg: dict, model: AnomalyModel | None, n_steps: int,
-                modes: Sequence[str] = METHODS) -> Pipeline:
+                modes: Sequence[str] = METHODS, calib: dict | None = None,
+                detector_cfg: dict | None = None) -> Pipeline:
     """Feed ``n_steps`` samples through the telemetry path and a multi-head Pipeline.
 
     The pipeline only receives SimMeta (layout) and per-sample values, operating states and time
@@ -218,7 +224,7 @@ def run_episode(sim: FaceSimulator, cfg: dict, model: AnomalyModel | None, n_ste
     """
     meta = SimMeta.from_sim(sim)
     validator = TelemetryValidator(meta.channel_ids, cfg["limits"])
-    pipe = Pipeline(meta, cfg, model, list(modes))
+    pipe = Pipeline(meta, detector_cfg or cfg, model, list(modes), calib=calib)
     for _ in range(int(n_steps)):
         fr = sim.step()
         accepted, _rej = validator.validate(frame_to_readings(fr, sim))
@@ -229,6 +235,32 @@ def run_episode(sim: FaceSimulator, cfg: dict, model: AnomalyModel | None, n_ste
 
 def _alerts_of(pipe: Pipeline, mode: str) -> list[dict]:
     return [a.summary() for a in reversed(pipe.heads[mode].correlator.alerts)]
+
+
+def _isolations_of(pipe: Pipeline, mode: str) -> dict[str, str]:
+    """Alert id -> fault-isolation hypothesis (research snapshot), for heads that record it."""
+    out = {}
+    for a in pipe.heads[mode].correlator.alerts:
+        iso = (a.research or {}).get("isolation")
+        if iso:
+            out[a.id] = iso["hypothesis"]
+    return out
+
+
+def isolation_accuracy(matches: Iterable[dict], isolations: Iterable[dict[str, str]]) -> dict[str, Any]:
+    """Share of detected events whose earliest matching alert was isolated to a hypothesis
+    consistent with the injected event type, overall and per type."""
+    per: dict[str, list[int]] = {}
+    for m, iso in zip(matches, isolations):
+        for e in m["events"]:
+            if not e["detected"]:
+                continue
+            h = iso.get(e["alert_id"])
+            ok = int(h is not None and e["type"] in HYPOTHESIS_EVENTS.get(h, ()))
+            per.setdefault(e["type"], []).append(ok)
+    tot = [v for vs in per.values() for v in vs]
+    return {"correct": int(sum(tot)), "total": len(tot), "accuracy": _r(sum(tot) / len(tot)) if tot else None,
+            "by_type": {k: {"correct": int(sum(v)), "total": len(v)} for k, v in per.items()}}
 
 
 def _events_of(sim: FaceSimulator) -> list[dict]:
@@ -303,6 +335,41 @@ def _difficult_cases(cfg: dict) -> list[dict[str, Any]]:
     ]
 
 
+def shift_variants(cfg: dict) -> list[dict[str, Any]]:
+    """Simulator variants the detectors were not designed for. ``sim_cfg`` is the configuration
+    given to the simulator only; detectors keep the nominal configuration."""
+    import copy
+
+    def with_sim(**kw):
+        c = copy.deepcopy(cfg)
+        c["simulator"].update(kw)
+        return c
+
+    return [
+        {"name": "Nominal (reference)", "description": "Same simulator as the test suite (first test seeds).",
+         "sim_cfg": cfg, "sim": {}},
+        {"name": "Noisier sensors", "description": "Sensor noise 5 bar instead of 2 bar.",
+         "sim_cfg": cfg, "sim": {"noise_bar": 5.0}},
+        {"name": "Slower load build-up", "description": "Setting-curve time constant 70 s in the simulator "
+         "(the detectors' physics model still assumes 45 s).", "sim_cfg": with_sim(tau_load_s=70), "sim": {}},
+        {"name": "Slower load build-up, twin recalibrated", "description": "As above, but the detectors' "
+         "physics model and CUSUM threshold are re-identified from one hour of the site's own normal "
+         "telemetry (mineshield.calibrate) before the test.", "sim_cfg": with_sim(tau_load_s=70), "sim": {},
+         "recalibrate": True},
+        {"name": "Noisier sensors, twin recalibrated", "description": "Sensor noise 5 bar; noise level and "
+         "CUSUM threshold re-identified from one hour of normal telemetry.", "sim_cfg": cfg,
+         "sim": {"noise_bar": 5.0}, "recalibrate": True},
+        {"name": "Stronger normal transients", "description": "Normal roof-load transients three times as "
+         "frequent and twice as large (12-24 bar).",
+         "sim_cfg": with_sim(transient_rate_per_h=6.0, transient_amp_bar=[12, 24]), "sim": {}},
+        {"name": "Periodic weighting 30 bar", "description": "Main-roof periodic weighting of 30 bar along "
+         "the retreat (not present in any training or calibration data).", "sim_cfg": cfg,
+         "sim": {"weighting_bar": 30.0}},
+        {"name": "Rising roof load", "description": "Roof-load trend +60 bar/h.", "sim_cfg": cfg,
+         "sim": {"load_trend_bar_per_h": 60.0}},
+    ]
+
+
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
@@ -349,6 +416,16 @@ def method_descriptions(cfg: dict) -> dict[str, str]:
             "Combines the ten engineering rules (process, sensor and telemetry) with the Isolation Forest "
             "trigger, groups triggers into alerts by category and adjacent shields, and drops process "
             "triggers on channels with a recent sensor or telemetry fault (sensor-first suppression)."),
+        "kalman_cusum": (
+            "One Kalman filter per leg tracks the equilibrium load level through the physics model of the "
+            "setting curve (with normal roof-load transients in the nominal model); a robust two-sided CUSUM "
+            "on the standardised innovations raises a process alert when it crosses the threshold calibrated "
+            "on normal episodes for the target false-alarm rate. No sensor-fault handling."),
+        "mineshield_plus": (
+            "The hybrid plus the Kalman-CUSUM, where a CUSUM trigger needs a conformal p-value (against "
+            "normal calibration data, exponential tail) that survives Benjamini-Hochberg across all channels "
+            f"of the face at alpha = {cfg['research']['fdr_alpha']:g}; alerts carry parity-space fault "
+            "isolation and the estimated change point."),
     }
 
 
@@ -389,9 +466,15 @@ def limitations(cfg: dict, model: AnomalyModel | None) -> list[str]:
 # --------------------------------------------------------------------------- main entry
 def run_evaluation(cfg: dict, model: AnomalyModel | None, episodes: int | None = None,
                    episode_s: float | None = None, include_difficult: bool = True,
-                   progress: ProgressFn | None = None, difficult_s: float | None = None) -> dict[str, Any]:
-    """Run the test suite (and the difficult cases) for all four methods; contract result dict."""
+                   progress: ProgressFn | None = None, difficult_s: float | None = None,
+                   calib: dict | None = None, include_shift: bool = True, include_scaling: bool = True,
+                   shift_episodes: int = 4, scaling_shields: Sequence[int] = (12, 24, 48, 96),
+                   scaling_episodes: int = 2) -> dict[str, Any]:
+    """Run the test suite (and the difficult cases, simulator-shift variants and the face-length
+    scaling experiment) for all methods; contract result dict."""
     t_start = time.perf_counter()
+    if calib is None:
+        calib = load_or_compute_calibration(cfg)
     ec, mc = cfg["evaluation"], cfg["model"]
     dt = float(cfg["simulator"]["dt_s"])
     n_ep = int(ec["episodes"] if episodes is None else episodes)
@@ -404,13 +487,16 @@ def run_evaluation(cfg: dict, model: AnomalyModel | None, episodes: int | None =
     n_steps = int(round(ep_s / dt))
     cases = _difficult_cases(cfg) if include_difficult else []
     d_s = float(DIFFICULT_EPISODE_S if difficult_s is None else difficult_s)
-    total_units = n_ep + len(cases)
+    variants = shift_variants(cfg) if include_shift else []
+    sizes = list(scaling_shields) if include_scaling else []
+    total_units = n_ep + len(cases) + len(variants) + len(sizes)
 
     def report(done: int, msg: str) -> None:
         if progress is not None:
             progress(done / total_units if total_units else 1.0, msg)
 
     matches: dict[str, list[dict]] = {m: [] for m in METHODS}
+    isolations: list[dict[str, str]] = []
     time_s = {m: 0.0 for m in METHODS}
     total_steps = 0
     counter = 0
@@ -418,11 +504,12 @@ def run_evaluation(cfg: dict, model: AnomalyModel | None, episodes: int | None =
         report(k, f"episode {k + 1}/{n_ep} (seed {seed})")
         sim = FaceSimulator(cfg, seed, **_sim_kwargs(cfg))
         counter = place_events(sim, seed, n_slots, counter)
-        pipe = run_episode(sim, cfg, model, n_steps)
+        pipe = run_episode(sim, cfg, model, n_steps, calib=calib)
         events = _events_of(sim)
         for m in METHODS:
             matches[m].append(match_episode(_alerts_of(pipe, m), events, grace))
             time_s[m] += pipe.time_s(m)
+        isolations.append(_isolations_of(pipe, PLUS))
         total_steps += pipe.steps
 
     hours = n_ep * ep_s / 3600.0
@@ -440,11 +527,55 @@ def run_evaluation(cfg: dict, model: AnomalyModel | None, episodes: int | None =
         seed = DIFFICULT_SEED_START + i
         sim = FaceSimulator(cfg, seed, **_sim_kwargs(cfg, **case["sim"]))
         description = case["inject"](sim)
-        pipe = run_episode(sim, cfg, model, int(round(d_s / dt)))
+        pipe = run_episode(sim, cfg, model, int(round(d_s / dt)), calib=calib)
         events = _events_of(sim)
         results = {m: case_result_text(match_episode(_alerts_of(pipe, m), events, grace)) for m in METHODS}
         difficult.append({"name": case["name"], "description": description, "seed": seed,
                           "duration_s": d_s, "results": results})
+
+    # simulator-shift robustness: the simulator departs from the detectors' nominal model
+    shift = []
+    done_units = n_ep + len(cases)
+    for i, var in enumerate(variants):
+        report(done_units + i, f"simulator shift {i + 1}/{len(variants)}: {var['name']}")
+        vm: dict[str, list[dict]] = {m: [] for m in METHODS}
+        det_cfg, det_calib, identified = cfg, calib, None
+        if var.get("recalibrate"):
+            from .calibrate import identify, recalibrated_cfg, record_normal
+            from .research import compute_calibration
+            V, ST, TI, L = record_normal(var["sim_cfg"], RECAL_SEED_START + i, 3600.0, _sim_kwargs(cfg, **var["sim"]))
+            est = identify(V, ST, TI, cfg, L)
+            identified = {k: v for k, v in est.items() if k != "profile"}
+            det_cfg = recalibrated_cfg(cfg, est)
+            det_calib = compute_calibration(det_cfg)
+            identified["h_used"] = det_calib["h_used"]
+        for k in range(int(shift_episodes)):
+            seed = int(ec["test_seeds_start"]) + k
+            sim = FaceSimulator(var["sim_cfg"], seed, **_sim_kwargs(cfg, **var["sim"]))
+            place_events(sim, seed, n_slots, k * n_slots)
+            pipe = run_episode(sim, cfg, model, n_steps, calib=det_calib, detector_cfg=det_cfg)
+            ev = _events_of(sim)
+            for m in METHODS:
+                vm[m].append(match_episode(_alerts_of(pipe, m), ev, grace))
+        hrs = int(shift_episodes) * ep_s / 3600.0
+        shift.append({"name": var["name"], "description": var["description"], "episodes": int(shift_episodes),
+                      "recalibrated": bool(var.get("recalibrate")), "identified": identified,
+                      "methods": {m: summarize_matches(vm[m], hrs) for m in METHODS}})
+
+    # face-length scaling: normal-only episodes, false alerts per hour vs. number of shields
+    scaling = []
+    done_units += len(variants)
+    for i, S in enumerate(sizes):
+        report(done_units + i, f"face scaling {i + 1}/{len(sizes)}: {S} shields")
+        fa = {m: 0 for m in METHODS}
+        for k in range(int(scaling_episodes)):
+            sim = FaceSimulator(cfg, SCALING_SEED_START + 10 * i + k, **_sim_kwargs(cfg, n_shields=int(S)))
+            pipe = run_episode(sim, cfg, model, n_steps, calib=calib)
+            for m in METHODS:
+                fa[m] += len(pipe.heads[m].correlator.alerts)
+        hrs = int(scaling_episodes) * ep_s / 3600.0
+        scaling.append({"n_shields": int(S), "channels": int(S) * int(cfg["defaults"]["legs_per_shield"]),
+                        "hours": round(hrs, 3), "false_alerts_per_hour": {m: _r(fa[m] / hrs, 3) for m in METHODS}})
     report(total_units, "done")
 
     events_total = sum(len(mm["events"]) for mm in matches[HYBRID])
@@ -467,7 +598,12 @@ def run_evaluation(cfg: dict, model: AnomalyModel | None, episodes: int | None =
         "methods": methods,
         "by_scenario": {m: by_scenario(matches[m]) for m in METHODS},
         "category_confusion": category_confusion(matches[HYBRID], HYBRID),
+        "category_confusion_by_method": {m: category_confusion(matches[m], m) for m in (HYBRID, PLUS)},
+        "isolation": isolation_accuracy(matches[PLUS], isolations),
         "difficult_cases": difficult,
+        "shift": shift,
+        "scaling": scaling,
+        "research_calibration": public_calibration(calib),
         "limitations": limitations(cfg, model),
         "model": dict(model.meta) if model is not None else None,
         "config_fingerprint": config_fingerprint(cfg),
@@ -520,7 +656,7 @@ def format_table(res: dict) -> str:
             f"{_fmt(m['runtime_ms_per_step'], '.3f'):>9}")
     ids = [m["id"] for m in res["methods"]]
     short = {"fixed_threshold": "fixed", "rolling_mad": "mad", "isolation_forest": "iforest",
-             "mineshield_hybrid": "hybrid"}
+             "mineshield_hybrid": "hybrid", "kalman_cusum": "kf-cusum", "mineshield_plus": "plus"}
     lines.append("")
     lines.append("Detected/events by scenario (median delay s):")
     lines.append(f"{'type':<24}" + "".join(f"{short.get(i, i):>16}" for i in ids))
@@ -537,6 +673,28 @@ def format_table(res: dict) -> str:
     lines.append(f"Category confusion ({cc['method']}), rows = truth: " + " ".join(f"{c:>9}" for c in cc["columns"]))
     for lab, row in zip(cc["labels"], cc["matrix"]):
         lines.append(f"  {lab:<10}" + " ".join(f"{v:>9}" for v in row))
+    iso = res.get("isolation")
+    if iso and iso.get("total"):
+        lines.append("")
+        lines.append(f"Fault isolation (mineshield_plus): {iso['correct']}/{iso['total']} detected events isolated "
+                     f"to a consistent hypothesis")
+        for typ, v in iso["by_type"].items():
+            lines.append(f"  {typ:<24}{v['correct']}/{v['total']}")
+    if res.get("scaling"):
+        lines.append("")
+        lines.append("Face-length scaling (normal-only, false alerts per hour):")
+        lines.append(f"{'shields':<10}" + "".join(f"{short.get(i, i):>10}" for i in ids))
+        for row in res["scaling"]:
+            lines.append(f"{row['n_shields']:<10}" + "".join(
+                f"{_fmt(row['false_alerts_per_hour'][i], '.2f'):>10}" for i in ids))
+    if res.get("shift"):
+        lines.append("")
+        lines.append("Simulator shift (F1 / false alerts per hour):")
+        lines.append(f"{'variant':<30}" + "".join(f"{short.get(i, i):>14}" for i in ids))
+        for v in res["shift"]:
+            lines.append(f"{v['name']:<30}" + "".join(
+                f"{_fmt(v['methods'][i]['f1'], '.2f') + ' / ' + _fmt(v['methods'][i]['fp_per_hour'], '.1f'):>14}"
+                for i in ids))
     if res.get("difficult_cases"):
         lines.append("")
         lines.append("Difficult cases:")
@@ -551,10 +709,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .config import load_config
 
     ap = argparse.ArgumentParser(prog="python -m mineshield.evaluation",
-                                 description="Evaluate the four detection methods on synthetic test episodes.")
+                                 description="Evaluate the detection methods on synthetic test episodes.")
     ap.add_argument("--episodes", type=int, default=None, help="number of test episodes (default: config)")
     ap.add_argument("--episode-s", type=float, default=None, help="episode length in s (default: config)")
     ap.add_argument("--no-difficult", action="store_true", help="skip the difficult cases")
+    ap.add_argument("--no-shift", action="store_true", help="skip the simulator-shift variants")
+    ap.add_argument("--no-scaling", action="store_true", help="skip the face-length scaling experiment")
     ap.add_argument("--out", default=None, help=f"results file (default: {RESULTS_PATH})")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -565,7 +725,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"[{100 * frac:5.1f}%] {msg}", file=sys.stderr, flush=True)
 
     res = run_evaluation(cfg, model, episodes=args.episodes, episode_s=args.episode_s,
-                         include_difficult=not args.no_difficult, progress=progress)
+                         include_difficult=not args.no_difficult, progress=progress,
+                         include_shift=not args.no_shift, include_scaling=not args.no_scaling)
     path = save_results(res, args.out)
     print(format_table(res))
     print(f"\nResults written to {path}")

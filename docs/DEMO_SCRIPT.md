@@ -38,3 +38,30 @@ Timings come from a verified run at seed 42, quoted in simulated time:
 - **"Would it work on a real mine?"**
   - That is unknown until it is calibrated on real shield-leg data from certified sensors.
   - The software already accepts the same telemetry schema from an external source; `/api/ingest/validate` checks it.
+
+## v0.2 additions (2–3 extra minutes)
+
+1. **Live face.** Press Start at 60×. Point out three things on the animation:
+   - the shearer moving along the conveyor;
+   - supports lowering and advancing one web behind it;
+   - leg colours following pressure.
+
+   Click a support to see its side section. The canopy drops during the advance, and the gauges track each leg to the yield band.
+2. **Leak.** Inject *Leak-like pressure drop* on S07 L1, 0.8 bar/s.
+   - In the CUSUM panel, S07-L1 crosses h.
+   - In the FDR panel, the channel's bar turns red: BH has rejected it.
+   - Leg health shows the leak z rising.
+
+   Open the alert. The research card shows:
+   - isolation as *Leg hydraulic fault*, with the hypothesis scores;
+   - the estimated change point, a few seconds after the true onset;
+   - the p-value and the leak coefficient.
+3. **Research analytics tab.** After about 20 sim-minutes at 120×:
+   - the roof-load kriging map and face profile;
+   - recent cycle curves with their FPCA components;
+   - the CUSUM run-length design, showing why the empirical h (22) is used rather than the theory h (11.6);
+   - the fault-signature matrix.
+4. **Evaluation tab.**
+   - Headline: F1 0.968 vs 0.956, with gradual-rise detection about 1.7× faster.
+   - Simulator shift: a wrong setting-curve constant breaks the CUSUM (F1 0.45). Digital-twin recalibration from 1 h of normal telemetry restores it (0.93).
+   - Be honest about noisier sensors: the rules and AI path still over-alarms there.

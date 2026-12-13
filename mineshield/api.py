@@ -24,6 +24,7 @@ from .config import PROJECT_ROOT, load_config
 from .engine import WINDOW_DEFAULT_S, LiveEngine, get_model, json_clean
 from .evaluation import RESULTS_PATH, load_results, run_evaluation, save_results
 from .model import AnomalyModel
+from .research import load_or_compute_calibration
 from .physics import piston_area_m2
 from .simulator import EVENT_TYPES
 from .telemetry import TelemetryValidator
@@ -42,6 +43,7 @@ class ResetBody(BaseModel):
     legs_per_shield: StrictInt | None = None
     noise_bar: StrictFloat | None = None
     load_trend_bar_per_h: StrictFloat | None = None
+    weighting_bar: StrictFloat | None = None
 
 
 class StepBody(BaseModel):
@@ -110,7 +112,8 @@ def _chunked(lines: Iterator[str], n: int = CSV_CHUNK_LINES) -> Iterator[str]:
 def create_app(cfg: dict | None = None, model: AnomalyModel | None = None, *,
                model_path: str | Path | None = None, results_path: str | Path | None = None,
                frontend_dir: str | Path | None = None,
-               evaluation_options: dict[str, Any] | None = None) -> FastAPI:
+               evaluation_options: dict[str, Any] | None = None,
+               calib: dict | None = None, calib_path: str | Path | None = None) -> FastAPI:
     """Build the app. ``model`` (if given) is used instead of ``get_model(cfg, model_path)``;
     ``evaluation_options`` are extra keyword arguments for ``run_evaluation`` (tests)."""
     cfg = cfg if cfg is not None else load_config()
@@ -122,7 +125,8 @@ def create_app(cfg: dict | None = None, model: AnomalyModel | None = None, *,
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         m = model if model is not None else get_model(cfg, model_path)
-        engine = LiveEngine(cfg, m)
+        c = calib if calib is not None else load_or_compute_calibration(cfg, calib_path)
+        engine = LiveEngine(cfg, m, calib=c)
         engine.reset(seed=cfg["defaults"]["seed"])
         app.state.model = m
         app.state.engine = engine
@@ -192,6 +196,19 @@ def create_app(cfg: dict | None = None, model: AnomalyModel | None = None, *,
         except KeyError:
             raise HTTPException(status_code=404, detail=f"Unknown alert id {alert_id!r}") from None
         return JSONResponse(d)
+
+    # ---------------------------------------------------------------- research
+    @app.get("/api/research/info")
+    def get_research_info(request: Request) -> JSONResponse:
+        return JSONResponse(engine_of(request).research_info())
+
+    @app.get("/api/research/cycles")
+    def get_research_cycles(request: Request) -> JSONResponse:
+        return JSONResponse(engine_of(request).cycles_summary())
+
+    @app.get("/api/research/roofmap")
+    def get_research_roofmap(request: Request) -> JSONResponse:
+        return JSONResponse(engine_of(request).roofmap())
 
     # ---------------------------------------------------------------- evaluation
     @app.get("/api/evaluation")

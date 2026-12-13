@@ -36,7 +36,9 @@ from .alerts import AlertCorrelator
 from .config import PROJECT_ROOT, validate_sim_params
 from .features import FeatureEngine, FeatureFrame
 from .model import MODEL_VERSION, AITrigger, AnomalyModel, train_default_model
+from .analytics import CycleAnalyzer, RoofMap, time_to_yield
 from .physics import force_mn, piston_area_m2
+from .research import ResearchFrame, ResearchLayer, cusum_triggers, public_calibration
 from .rules import FixedThreshold, RollingMAD, RuleEngine, Trigger
 from .simulator import EVENT_TYPES, FaceSimulator
 from .telemetry import (
@@ -46,14 +48,19 @@ from .telemetry import (
 
 log = logging.getLogger("mineshield")
 
-METHODS: tuple[str, ...] = ("fixed_threshold", "rolling_mad", "isolation_forest", "mineshield_hybrid")
+METHODS: tuple[str, ...] = ("fixed_threshold", "rolling_mad", "isolation_forest", "mineshield_hybrid",
+                            "kalman_cusum", "mineshield_plus")
 HYBRID = "mineshield_hybrid"
-AI_METHODS = frozenset({"isolation_forest", HYBRID})
+PLUS = "mineshield_plus"
+LIVE_METHOD = PLUS
+AI_METHODS = frozenset({"isolation_forest", HYBRID, PLUS})
+RESEARCH_METHODS = frozenset({"kalman_cusum", PLUS})
 
 DATA_DIR = PROJECT_ROOT / "data"
 MODEL_PATH = DATA_DIR / "model.pkl"
 
-SIM_PARAM_KEYS: tuple[str, ...] = ("seed", "n_shields", "legs_per_shield", "noise_bar", "load_trend_bar_per_h")
+SIM_PARAM_KEYS: tuple[str, ...] = ("seed", "n_shields", "legs_per_shield", "noise_bar", "load_trend_bar_per_h",
+                                   "weighting_bar")
 HISTORY_S = 6 * 3600.0          # history kept for series / heatmap / export
 MAX_STEPS = 60                  # per step() call (contract: steps 1-60)
 WINDOW_MIN_S, WINDOW_MAX_S, WINDOW_DEFAULT_S = 60.0, 900.0, 300.0
@@ -167,7 +174,10 @@ class DetectorHead:
     rolling_mad       -> RollingMAD
     isolation_forest  -> AITrigger only
     mineshield_hybrid -> RuleEngine (all rules) + AITrigger, sensor-first suppression ON
-    Suppression is used only by the hybrid (MODEL_SPEC 9). Heads that do not use the AI pass no
+    kalman_cusum      -> Kalman-innovation CUSUM only, calibrated fixed threshold h
+    mineshield_plus   -> hybrid + CUSUM gated by conformal p-values and Benjamini-Hochberg across
+                         the face (fixed h when no calibration is loaded), suppression ON
+    Suppression is used by the hybrid heads (MODEL_SPEC 9). Heads that do not use the AI pass no
     scores to their correlator, so their alerts carry no AI information.
     """
 
@@ -184,16 +194,21 @@ class DetectorHead:
             self.rules = FixedThreshold(C, L, cfg)
         elif mode == "rolling_mad":
             self.mad = RollingMAD(C, L, cfg)
-        elif mode == HYBRID:
+        elif mode in (HYBRID, PLUS):
             self.rules = RuleEngine(C, L, cfg)
         if self.uses_ai:
             self.ai = AITrigger(C, L, cfg)
-        self.correlator = AlertCorrelator(meta, cfg, use_suppression=(mode == HYBRID))
+        self.uses_research = mode in RESEARCH_METHODS
+        self.legs = L
+        self._channel_ids = list(meta.channel_ids)
+        self.correlator = AlertCorrelator(meta, cfg, use_suppression=(mode in (HYBRID, PLUS)),
+                                          isolation_aware=(mode == PLUS))
         self._gateways = list(meta.gateway_of)
         self.last_triggers: list[Trigger] = []
         self.time_s = 0.0           # wall time of this head's detection + correlation
 
-    def process(self, ff: FeatureFrame, scores: np.ndarray) -> list[str]:
+    def process(self, ff: FeatureFrame, scores: np.ndarray, rf: ResearchFrame | None = None,
+                research: ResearchLayer | None = None) -> list[str]:
         t0 = time.perf_counter()
         trig: list[Trigger] = []
         if self.rules is not None:
@@ -202,10 +217,52 @@ class DetectorHead:
             trig.extend(self.mad.evaluate(ff))
         if self.ai is not None:
             trig.extend(self.ai.evaluate(ff.t, scores))
+        if self.uses_research and rf is not None and research is not None:
+            fixed = self.mode == "kalman_cusum" and research.kb_fixed is not None
+            trig.extend(cusum_triggers(rf, research.h, self.legs, fixed=fixed))
         self.last_triggers = trig
         opened = self.correlator.update(ff.t, trig, scores if self.uses_ai else None, ff)
+        if research is not None and rf is not None and self.mode in (HYBRID, PLUS):
+            self._snapshot(ff.t, rf, research)
         self.time_s += time.perf_counter() - t0
         return opened
+
+    def _snapshot(self, t: float, rf: ResearchFrame, research: ResearchLayer) -> None:
+        """Attach fault isolation, the CUSUM change point and leak estimates to updated alerts."""
+        for a in self.correlator.active_alerts:
+            if a.last_t != t:
+                continue
+            snap = dict(a.research)
+            iso = research.fdi.isolate(sorted(a.shields))
+            if iso is not None:
+                snap["isolation"] = iso
+            chans = sorted(a.channels)
+            if chans:
+                best = max(chans, key=lambda c: rf.stat[c])
+                if rf.stat[best] > 0:
+                    up = rf.g_pos[best] >= rf.g_neg[best]
+                    onset = rf.onset_pos[best] if up else rf.onset_neg[best]
+                    shift = rf.shift_pos[best] if up else rf.shift_neg[best]
+                    prev = snap.get("change_point")
+                    if prev is None or rf.stat[best] >= (prev.get("statistic") or 0):
+                        snap["change_point"] = {
+                            "channel": self._channel_ids[int(best)], "direction": "rise" if up else "decay",
+                            "onset_t": float(onset) if np.isfinite(onset) else None,
+                            "shift_bar": float(shift) if np.isfinite(shift) else None,
+                            "statistic": float(rf.stat[best]), "threshold": float(research.h),
+                            "p_value": float(rf.pval[best]),
+                            "fdr_reject": bool(rf.fdr_reject[best]),
+                        }
+                leaks = {int(c): float(rf.leak_k[c]) for c in chans if np.isfinite(rf.leak_k[c])}
+                if leaks:
+                    # keep the strongest leak evidence seen during the alert (not the latest value,
+                    # which falls back to ~0 once the leg stops losing pressure)
+                    c = max(leaks, key=lambda k: leaks[k])
+                    z = float(rf.leak_z[c]) if np.isfinite(rf.leak_z[c]) else 0.0
+                    prev = snap.get("leak")
+                    if prev is None or z > (prev.get("z") or 0.0):
+                        snap["leak"] = {"channel": self._channel_ids[c], "k_per_s": leaks[c], "z": z}
+            a.research = snap
 
 
 @dataclass
@@ -213,6 +270,7 @@ class StepResult:
     ff: FeatureFrame
     scores: np.ndarray                                   # (C,) normalised AI score, NaN = not scored
     opened: dict[str, list[str]] = field(default_factory=dict)   # mode -> newly opened alert ids
+    research: ResearchFrame | None = None
 
 
 class Pipeline:
@@ -223,7 +281,7 @@ class Pipeline:
     """
 
     def __init__(self, meta: SimMeta | Any, cfg: dict, model: AnomalyModel | None,
-                 mode: str | Sequence[str] = HYBRID):
+                 mode: str | Sequence[str] = HYBRID, calib: dict | None = None):
         if isinstance(meta, FaceSimulator):
             meta = SimMeta.from_sim(meta)
         elif not isinstance(meta, SimMeta):
@@ -243,9 +301,12 @@ class Pipeline:
         self.heads: dict[str, DetectorHead] = {m: DetectorHead(m, meta, cfg) for m in modes}
         self.modes = modes
         self._score = model is not None and model.ready
+        self.research = (ResearchLayer(meta, cfg, calib, fixed_bank="kalman_cusum" in modes)
+                         if "research" in cfg else None)
         self.steps = 0
         self.feature_time_s = 0.0
         self.score_time_s = 0.0
+        self.research_time_s = 0.0
 
     @property
     def head(self) -> DetectorHead:
@@ -263,16 +324,20 @@ class Pipeline:
             scores = self.model.score_frame(ff)
         else:
             scores = np.full(ff.n_channels, np.nan)
-        self.score_time_s += time.perf_counter() - t1
+        t2 = time.perf_counter()
+        self.score_time_s += t2 - t1
         self.feature_time_s += t1 - t0
-        opened = {m: h.process(ff, scores) for m, h in self.heads.items()}
+        rf = self.research.update(ff) if self.research is not None else None
+        self.research_time_s += time.perf_counter() - t2
+        opened = {m: h.process(ff, scores, rf, self.research) for m, h in self.heads.items()}
         self.steps += 1
-        return StepResult(ff=ff, scores=scores, opened=opened)
+        return StepResult(ff=ff, scores=scores, opened=opened, research=rf)
 
     def time_s(self, mode: str) -> float:
         """Total wall time attributable to ``mode``: features (+ AI scoring) + detection + correlation."""
         h = self.heads[mode]
-        return self.feature_time_s + (self.score_time_s if h.uses_ai else 0.0) + h.time_s
+        return (self.feature_time_s + (self.score_time_s if h.uses_ai else 0.0)
+                + (self.research_time_s if h.uses_research else 0.0) + h.time_s)
 
     def runtime_ms_per_step(self, mode: str) -> float | None:
         return 1000.0 * self.time_s(mode) / self.steps if self.steps else None
@@ -349,6 +414,8 @@ class _History:
         self.quality = np.zeros((self.cap, C), dtype=np.int8)
         self.state = np.zeros((self.cap, S), dtype=np.int8)
         self.score = np.full((self.cap, C), np.nan, dtype=np.float32)
+        self.stat = np.full((self.cap, C), np.nan, dtype=np.float32)     # CUSUM max(g+, g-)
+        self.level = np.full((self.cap, C), np.nan, dtype=np.float32)    # Kalman load level
         self.gt_label = np.zeros((self.cap, C), dtype=np.int16)
         self.gt_event = np.full((self.cap, C), -1, dtype=np.int32)
         self.n = 0
@@ -361,8 +428,10 @@ class _History:
     def last_k(self) -> int:
         return self.n - 1
 
-    def append(self, t, seq, values, quality, state, score, gt_label, gt_event) -> None:
+    def append(self, t, seq, values, quality, state, score, gt_label, gt_event, stat=None, level=None) -> None:
         i = self.n % self.cap
+        self.stat[i] = np.nan if stat is None else stat
+        self.level[i] = np.nan if level is None else level
         self.t[i] = t
         self.seq[i] = seq
         self.values[i] = values
@@ -386,9 +455,11 @@ class _History:
 class LiveEngine:
     """Simulator-backed live service (one face, one hybrid pipeline). Thread-safe."""
 
-    def __init__(self, cfg: dict, model: AnomalyModel | None, history_s: float = HISTORY_S):
+    def __init__(self, cfg: dict, model: AnomalyModel | None, history_s: float = HISTORY_S,
+                 calib: dict | None = None):
         self.cfg = cfg
         self.model = model
+        self.calib = calib
         self._lock = threading.Lock()
         self._history_s = float(history_s)
         self._area = float(piston_area_m2(float(cfg["piston_bore_m"])))
@@ -519,14 +590,16 @@ class LiveEngine:
         merged = {k: (params[k] if params.get(k) is not None else d[k]) for k in SIM_PARAM_KEYS}
         p = validate_sim_params(self.cfg, **merged)
         sim = FaceSimulator(self.cfg, p["seed"], n_shields=p["n_shields"], legs_per_shield=p["legs_per_shield"],
-                            noise_bar=p["noise_bar"], load_trend_bar_per_h=p["load_trend_bar_per_h"])
+                            noise_bar=p["noise_bar"], load_trend_bar_per_h=p["load_trend_bar_per_h"],
+                            weighting_bar=p["weighting_bar"])
         meta = SimMeta.from_sim(sim)
         S, C = meta.n_shields, meta.n_channels
         # Build everything first so a failure leaves the previous run intact.
         validator = TelemetryValidator(meta.channel_ids, self.cfg["limits"])
         monitor = DeviceMonitor(sim)
-        pipeline = Pipeline(meta, self.cfg, self.model, HYBRID)
+        pipeline = Pipeline(meta, self.cfg, self.model, LIVE_METHOD, calib=self.calib)
         history = _History(max(1, int(round(self._history_s / self._dt))), C, S)
+        cycles = CycleAnalyzer(S, meta.legs, self.cfg) if "research" in self.cfg else None
 
         self.params = p
         self.sim = sim
@@ -535,6 +608,9 @@ class LiveEngine:
         self.monitor = monitor
         self.pipeline = pipeline
         self.history = history
+        self.cycles = cycles
+        self._retreat = np.zeros(S)
+        self._last_rf = None
         self._shield_index = {sid: i for i, sid in enumerate(meta.shield_ids)}
         self._labels: list[str] = ["normal"] + [e["type"] for e in EVENT_TYPES]
         self._label_code = {lab: i for i, lab in enumerate(self._labels)}
@@ -559,7 +635,12 @@ class LiveEngine:
             values, quality = readings_to_vector(accepted, meta.channel_ids)
             self.monitor.update(fr.t, quality)
             res = self.pipeline.process(values, fr.states, fr.time_in_state, fr.t)
-            opened.extend(res.opened.get(HYBRID, []))
+            opened.extend(res.opened.get(LIVE_METHOD, []))
+            rf = res.research
+            if self.cycles is not None:
+                self.cycles.update(fr.t, values, fr.states)
+            if fr.retreat_m is not None:
+                self._retreat = fr.retreat_m
             self._readings_total += len(readings)
             self.history.append(
                 fr.t, fr.seq_start, values,
@@ -568,7 +649,10 @@ class LiveEngine:
                 res.scores,
                 [self._label_of(lab) for lab in fr.gt_label],
                 [-1 if e is None else self._event_of(e) for e in fr.gt_event_id],
+                stat=None if rf is None else rf.stat,
+                level=None if rf is None else rf.level,
             )
+            self._last_rf = rf
             self._t_last = float(fr.t)
             self._last_values = values
             self._last_quality = quality
@@ -603,7 +687,9 @@ class LiveEngine:
             "dt_s": self._dt,
             "noise_bar": p["noise_bar"],
             "load_trend_bar_per_h": p["load_trend_bar_per_h"],
+            "weighting_bar": p["weighting_bar"],
             "data_source": "simulator",
+            "method": LIVE_METHOD,
             "model": model_info(self.model),
         }
 
@@ -718,8 +804,127 @@ class LiveEngine:
             "alerts": corr.summaries(limit=MAX_ALERTS_IN_STATE),
             "events": [self._event_dict(e) for e in reversed(self.sim.events)],
             "devices": self.monitor.status(self._t_last),
+            "research": self._research_block(si, sl, ts),
+            "geometry": self._geometry(),
         }
         return json_clean(state)
+
+    # ------------------------------------------------------------------ research payloads
+    def _research_block(self, si: int, sl: np.ndarray, ts: np.ndarray) -> dict[str, Any] | None:
+        rl = self.pipeline.research
+        rf = self._last_rf
+        if rl is None or rf is None:
+            return None
+        meta, h = self.meta, self.history
+        S, L = meta.n_shields, meta.legs
+        rc = self.cfg["research"]
+        cols = np.arange(si * L, (si + 1) * L)
+        # time to yield: last yield_window_s samples of every channel, loaded throughout
+        W = int(round(float(rc["yield_window_s"]) / self._dt))
+        kw = h.krange(h.last_k - W + 1, h.last_k)
+        ty: list[Any] = [None] * meta.n_channels
+        if len(kw) == W:
+            ws = h.slots(kw)
+            loaded = (h.state[ws] == _LOADED)[:, meta.channel_shield]
+            ty = time_to_yield(h.values[ws], loaded, float(self.cfg["limits"]["yield_bar"]),
+                               float(rc["yield_horizon_s"]), float(rc["yield_min_sigma"]),
+                               float(rc["q_level_bar2_per_s"]), self._dt)
+        shields_y = []
+        for i in range(S):
+            best = None
+            for c in range(i * L, (i + 1) * L):
+                r = ty[c]
+                if r is not None and (best is None or r["p"] > best["p"]):
+                    best = dict(r, channel=meta.channel_ids[c])
+            shields_y.append(None if best is None else {
+                "channel": best["channel"], "p": _opt(best["p"], 6), "drift_bar_s": _opt(best["drift_bar_s"], 4),
+                "distance_bar": _opt(best["distance_bar"], 1),
+                "expected_s": _opt(best["expected_s"], 0) if best["expected_s"] is not None else None})
+        return {
+            "method": LIVE_METHOD,
+            "h": _opt(rl.h, 3),
+            "fdr_alpha": float(rc["fdr_alpha"]) if rl.fdr is not None else None,
+            "n_active": int(rf.active.sum()),
+            "n_rejected": int(rf.fdr_reject.sum()),
+            "stat": _jlist(rf.stat, 2),
+            "level": _jlist(rf.level, 1),
+            "z": _jlist(rf.z, 2),
+            "pval": _jlist(np.where(rf.active, rf.pval, np.nan), 7),
+            "leak_k": _jlist(rf.leak_k, 7),
+            "leak_z": _jlist(rf.leak_z, 2),
+            "noise_sd": _jlist(rf.noise_sd, 2),
+            "yield": shields_y,
+            "yield_horizon_s": float(rc["yield_horizon_s"]),
+            "series": {
+                "t": ts.tolist(),
+                "stat": {meta.channel_ids[c]: _jlist(h.stat[sl, c].astype(float), 2) for c in cols},
+                "level": {meta.channel_ids[c]: _jlist(h.level[sl, c].astype(float), 1) for c in cols},
+            },
+            "cycles": None if self.cycles is None else {
+                "n_cycles": len(self.cycles.cycles),
+                "n_outliers": int(sum(1 for c in self.cycles.cycles if c.outlier)),
+                "last": [c.to_dict(meta.shield_ids) for c in self.cycles.cycles[-6:]][::-1],
+            },
+        }
+
+    def _geometry(self) -> dict[str, Any]:
+        st = self.cfg.get("strata", {})
+        return {
+            "retreat_m": _jlist(self._retreat, 2),
+            "web_m": float(st.get("web_m", 1.0)),
+            "cycle_s": float(self.cfg["simulator"]["cycle_s"]),
+            "advance_s": float(self.cfg["simulator"]["advance_s"]),
+            "setting_s": float(self.cfg["simulator"]["setting_s"]),
+            "yield_bar": float(self.cfg["limits"]["yield_bar"]),
+            "setting_bar": float(self.cfg["limits"]["setting_bar"]),
+            "weighting_bar": float(self.params["weighting_bar"]),
+        }
+
+    def research_info(self) -> dict[str, Any]:
+        with self._lock:
+            self._ensure()
+            rl = self.pipeline.research
+            from .research import (HYPOTHESIS_TEXT, RESIDUALS, SIGNATURES, LegKalmanBank, siegmund_arl0,
+                                   siegmund_arl1)
+            rc = self.cfg["research"]
+            k = float(rc["cusum_k"])
+            h_used = rl.h if rl is not None else LegKalmanBank.theory_h(self.cfg)
+            curve = [{"h": float(hh), "arl0_samples": siegmund_arl0(float(hh), k),
+                      "arl1_delta1": siegmund_arl1(float(hh), k, 1.0),
+                      "arl1_delta2": siegmund_arl1(float(hh), k, 2.0)} for hh in np.arange(2, 31, 1.0)]
+            return json_clean({
+                "method": LIVE_METHOD,
+                "calibration": public_calibration(self.calib),
+                "fdr": rl.fdr.summary() if (rl is not None and rl.fdr is not None) else None,
+                "h_used": h_used,
+                "cusum_k": k,
+                "arl_curve": curve,
+                "fdi": {"residuals": list(RESIDUALS), "signatures": {k: list(v) for k, v in SIGNATURES.items()},
+                        "text": dict(HYPOTHESIS_TEXT)},
+                "config": {kk: rc[kk] for kk in ("q_level_bar2_per_s", "q_transient_bar2_per_s", "transient_tau_s",
+                                                  "cusum_k", "cusum_clip", "update_gate_z", "fdr_alpha",
+                                                  "target_false_alarms_per_h", "leak_window_s")},
+            })
+
+    def cycles_summary(self) -> dict[str, Any]:
+        with self._lock:
+            self._ensure()
+            if self.cycles is None:
+                return {"available": False}
+            out = self.cycles.summary(self.meta.shield_ids)
+            out["available"] = True
+            return json_clean(out)
+
+    def roofmap(self) -> dict[str, Any]:
+        with self._lock:
+            self._ensure()
+            if self.cycles is None:
+                return {"available": False, "message": "research analytics disabled"}
+            cyc = list(self.cycles.cycles)
+            ids = list(self.meta.shield_ids)
+            n = self.meta.n_shields
+        out = RoofMap(n, self.cfg).build(cyc, ids)
+        return json_clean(out)
 
     def _alert_series(self, alert, t0: float, t1: float) -> dict[str, Any]:
         meta, h = self.meta, self.history

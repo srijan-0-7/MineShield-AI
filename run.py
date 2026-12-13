@@ -36,6 +36,15 @@ def main(argv: list[str] | None = None) -> int:
         get_model(cfg)
         print(f"Model trained in {time.perf_counter() - t0:.1f} s.", flush=True)
 
+    if "research" in cfg:
+        from mineshield.research import load_or_compute_calibration
+
+        t0 = time.perf_counter()
+        calib = load_or_compute_calibration(cfg)
+        dt = time.perf_counter() - t0
+        if dt > 1.0:
+            print(f"Research calibration (CUSUM threshold h = {calib['h_used']:.2f}) computed in {dt:.1f} s.", flush=True)
+
     from mineshield.api import app
 
     print(f"MineShield AI running at http://{args.host}:{args.port}", flush=True)

@@ -193,3 +193,53 @@ Body: `{"readings": [TelemetryReading]}` → `{"accepted": 3, "rejected": [{"ind
 {"timestamp": "2026-01-01T06:20:34Z", "t_s": 1234.0, "seq": 29617, "device_id": "GW-01", "shield_id": "S05",
  "channel_id": "S05-L1", "value": 312.4, "unit": "bar", "quality": "ok"}
 ```
+
+## v0.2 additions (research layer)
+
+**`GET /api/config`**
+- `defaults.weighting_bar` (15) and `ranges.weighting_bar` ([0, 80]).
+- `speeds` adds 60× (30 steps) and 120× (60 steps).
+
+**`POST /api/sim/reset`** accepts `weighting_bar` (bar): the amplitude of periodic main-roof weighting along the retreat. Out of range returns 422.
+
+**State** (`/api/state`, `/api/sim/step`) gains two keys.
+
+- `research`, or `null` when the research layer is disabled:
+  - `method`, `h`, `fdr_alpha`, `n_active`, `n_rejected`;
+  - per-channel arrays in channel order (`null` = unavailable): `stat`, `level`, `z`, `pval`, `leak_k`, `leak_z`, `noise_sd`;
+  - `yield`: per shield, `null` or `{channel, p, drift_bar_s, distance_bar, expected_s}`, where `p` is P(reach yield within `yield_horizon_s`);
+  - `series`: `{t, stat:{channel:[...]}, level:{channel:[...]}}` for the selected shield;
+  - `cycles`: `{n_cycles, n_outliers, last:[Cycle]}`.
+- `geometry`: `{retreat_m:[per shield], web_m, cycle_s, advance_s, setting_s, yield_bar, setting_bar, weighting_bar}`. The face animation uses these.
+
+**AlertSummary** gains `hypothesis`: the fault-isolation hypothesis, or `null`.
+
+**AlertDetail** gains `research`, an object with any of the following:
+- `isolation`: `{hypothesis, category, text, match, margin, runner_up, scores, residuals, evidence_samples}`;
+- `change_point`: `{channel, direction, onset_t, shift_bar, statistic, threshold, p_value, fdr_reject}`;
+- `leak`: `{channel, k_per_s, z}`.
+
+**`GET /api/research/info`**:
+- `method`, `h_used`, `cusum_k`;
+- `calibration`: `h_theory`, `h_empirical`, `h_used`, up-crossing rates, seeds, hours;
+- `fdr`: conformal summary;
+- `arl_curve`: `[{h, arl0_samples, arl1_delta1, arl1_delta2}]`;
+- `fdi`: `{residuals, signatures, text}`;
+- `config`.
+
+**`GET /api/research/cycles`**: `{available, n_cycles, n_outliers, loading_types, recent:[Cycle], recent_curves, fpca:{mean, components, explained, n_library}}`.
+
+**`GET /api/research/roofmap`** returns either `{available: false, message, n_cycles}` or the map:
+- `available: true`, `retreat_m`, `shields`;
+- `mean_bar` and `sd_bar` (retreat × shield);
+- `points`, `face_profile_bar`;
+- `weighting:{peaks_m, interval_m, interval_sd_m, next_m, next_sd_m, period_m, period_power, status}`;
+- `kernel`, `n_cycles`.
+
+**Evaluation results** gain:
+- methods `kalman_cusum` and `mineshield_plus`;
+- `category_confusion_by_method`;
+- `isolation`: `{correct, total, accuracy, by_type}`;
+- `shift`: `[{name, description, episodes, recalibrated, identified, methods}]`;
+- `scaling`: `[{n_shields, channels, hours, false_alerts_per_hour}]`;
+- `research_calibration`.

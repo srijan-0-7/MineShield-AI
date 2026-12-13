@@ -187,3 +187,100 @@ Baseline detectors (also in rules.py, used by evaluation and comparisons):
   5. Missing data during an event (gradual_rise S05 at 300 s + sensor_dropout S05-L1 at 450 s, 60 s).
   6. Normal transient briefly above the fixed threshold (benign_transient magnitude 70, duration 60, on the shield with highest k).
 - Save `data/eval_results.json` in the contract format with `generated_at`, setup, methods, by_scenario, category_confusion, difficult_cases, limitations (honest list).
+
+## 10. Research layer (`mineshield/research.py`)
+
+**State-space model per leg.** τ is the time since setting. During advancing and the first `skip_setting_s` (15 s) of setting, the channel is inactive.
+
+y_k = P_set·e(τ) + (ℓ_k + T_k)(1 − e(τ)) + v_k, with e(τ) = exp(−(τ − τ_hyd)⁺/τ_load).
+
+- ℓ is a random walk with q_ℓ = 0.02 bar²/s.
+- T_{k+1} = φT_k + w, with φ = exp(−dt/15 s) and q_T = 0.25 bar²/s.
+- The noise sd is estimated online: an EWMA of |Δ²y|·√(π/2)/√6, floored at 0.5 bar.
+- Innovations with |z| > 4 do not update the state. They still feed the CUSUM, so a step change is detected, not absorbed.
+
+**CUSUM.** g⁺ = max(0, g⁺ + clip(z, ±3) − κ) and g⁻ = max(0, g⁻ − clip(z, ±3) − κ), with κ = 0.5.
+- The change point is the last time the statistic was 0.
+- The shift estimate is the mean innovation × √S since the change point.
+- After an alarm, the channel's CUSUM is reset and the level variance is inflated to 10², so the filter re-locks.
+
+**Threshold.**
+- h_theory solves Siegmund's ARL₀(h) = (e^{2κb} − 2κb − 1)/(2κ²), with b = h + 1.166, for the target rate per channel.
+- h_empirical is the smallest h whose face-wide up-crossing rate on normal seeds 2200–2203 (4 h) is at most 0.25/h.
+- h_used = h_empirical. Normal transients make the innovations non-i.i.d., so h_theory (11.6) would give 13.5 up-crossings/h; h_used (22.0) gives 0.25/h.
+
+**Conformal FDR.**
+- p(s) = (1 + #{cal ≥ s})/(n + 1) on up to 200 000 normal statistic values.
+- Above the 99 % quantile u, an exponential tail p_u·exp(−θ̂(s − u)) is used, with θ̂ the MLE from the exceedances.
+- Benjamini–Hochberg at α = 5·10⁻⁴ runs across active channels at every sample.
+- In MineShield+ a CUSUM trigger needs a BH rejection. The `kalman_cusum` baseline uses the fixed h instead.
+
+**Leak coefficient.** From an exponentially weighted (60 s) regression of the loaded-phase pressure on time: k = −(b_obs − b_model)/P̄, with b_model = (ℓ − P_set)e(τ)/τ_load. It is reported as a z-score against its normal sd.
+
+**Fault isolation.**
+- Residual vector (0/1): own, siblings, leg parity, neighbour parity, adjacent shields, flat output, spike jump, missing, gateway missing.
+- Evidence for each hypothesis h is Σ w·match(r, signature_h), with required symptoms weighted 2 and exponential forgetting over 60 s.
+- The output is the best hypothesis, its margin over the runner-up, and the residuals.
+
+## 11. Analytics (`mineshield/analytics.py`)
+
+**Cycles.** A cycle runs from set to the next advance. Each cycle gives:
+- setting pressure (median over 3–8 s after setting) and final pressure (median of the last 10 samples);
+- TWAP and P_final/P_set;
+- loading slope over the second half of the loaded phase, classified as rising, level or falling at ±0.02 bar/s;
+- a 64-point resampled curve.
+
+Partial cycles (under 80 % of the expected length, or not starting at setting) are skipped.
+
+FPCA runs over the earlier cycles, once at least 8 are in the library, with 3 components. T² and SPE limits are the median + 3.5·MAD of log values.
+
+**Roof-load map.** GP regression of cycle TWAP over (retreat m, shield):
+- separable squared-exponential kernel with lengths 1.5 m × 3 shields;
+- signal sd 15 bar, noise sd 4 bar, prior mean the median TWAP;
+- outputs the posterior mean and sd on a grid.
+
+**Periodic weighting.**
+- Peaks of the face-average profile must exceed median + max(3 bar, 1.4826·MAD) and be more than 2.5 webs apart.
+- The interval is the mean peak spacing, cross-checked by a least-squares periodogram.
+- next = last peak + interval, with sd = the sd of the intervals.
+
+**Time to yield.** Over the last 120 s, with the channel loaded throughout, μ̂ is the OLS slope and its standard error comes from the residuals. σ = max(√q_ℓ, 0.05) is the nominal level diffusion. The first-passage probability is
+
+P(T ≤ h) = Φ((μh − D)/σ√h) + exp(2μD/σ²)·Φ((−D − μh)/σ√h)
+
+averaged over μ ~ N(μ̂, se²) by 7-point Gauss–Hermite quadrature.
+
+## 12. Digital-twin recalibration (`mineshield/calibrate.py`)
+
+1. From normal telemetry, cut setting-to-loaded segments with τ ≤ setting_s + 240 s. Drop the first 12 s, which are the hydraulic lag from the lowered pressure.
+2. For each τ_load on a 48-point log grid (8–300 s), fit each segment's (P_set, L) by linear least squares, then minimise the pooled RSS. A parabola in log τ refines the minimum.
+3. Estimate the noise as 1.4826·MAD(Δ²y)/√6 over loaded samples.
+4. Write the recalibrated configuration (τ_load, noise) and re-derive the CUSUM threshold on the recalibrated simulator.
+
+Recovery on simulated faces, 1 h each:
+
+| True τ_load | Estimate |
+|---|---|
+| 30 s | 29.9 s |
+| 45 s | 45.1 s |
+| 70 s | 69.8 s |
+| 100 s | 100.2 s |
+
+Noise: 2.00 bar estimated as 1.997 bar.
+
+## 13. Evaluation additions
+
+**Methods.** `kalman_cusum` (CUSUM bank, fixed h) and `mineshield_plus`.
+
+**Simulator shift.** The simulator is changed and the detectors keep the nominal configuration. Variants:
+- noise 5 bar;
+- τ_load 70 s;
+- stronger transients;
+- weighting 30 bar;
+- trend +60 bar/h.
+
+The "twin recalibrated" variants first identify the twin from 1 h of the variant's normal telemetry (seed 7200 + i), then recalibrate h.
+
+**Face scaling.** Normal-only episodes at 12, 24, 48 and 96 shields, reporting false alerts per hour.
+
+**Isolation accuracy.** An alert's hypothesis is consistent with the matched event's type (`HYPOTHESIS_EVENTS`).

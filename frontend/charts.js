@@ -1,7 +1,8 @@
 // Hand-written SVG chart helpers. No libraries. Each chart redraws when its container width changes.
 
 let heatId = 0;
-export const PRESSURE_SCALE = { min: 0, max: 420, stops: [[0, '#F4F0D0'], [0.6, '#9FB6CC'], [0.857, '#1F3A5F'], [0.905, '#B83227'], [1, '#7A1A12']] };
+// Perceptually ordered dark-theme ramp: deep slate -> teal -> amber at the high limit -> red at yield.
+export const PRESSURE_SCALE = { min: 0, max: 420, stops: [[0, '#10161F'], [0.55, '#1E4E5C'], [0.74, '#2E9C8F'], [0.86, '#E3B341'], [0.93, '#E5732E'], [1, '#E5484D']] };
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -102,6 +103,7 @@ function drawLine(el, o) {
   const yt = niceTicks(o.yMin ?? floor, o.yMax ?? hi + pad, 4);
   const yMin = yt.lo, yMax = yt.hi;
   const t0 = t.length ? t[0] : 0, t1 = t.length > 1 ? t[t.length - 1] : t0 + 1;
+  const xf = o.xFormat || fmtT;
   const X = (x) => mL + ((x - t0) / (t1 - t0)) * pw;
   const Y = (y) => mT + (1 - (y - yMin) / (yMax - yMin)) * ph;
   const p = [];
@@ -110,7 +112,7 @@ function drawLine(el, o) {
   const yDec = yStep >= 1 ? 0 : yStep >= 0.1 ? 1 : 2; // enough decimals that tick labels stay distinct
   yt.ticks.forEach((v) => {
     p.push(`<line class="c-grid" x1="${mL}" x2="${mL + pw}" y1="${Y(v)}" y2="${Y(v)}"/>`,
-      `<text class="c-txt" x="${mL - 8}" y="${Y(v) + 3}" text-anchor="end">${fmtNum(v, yDec)}</text>`);
+      `<text class="c-txt" x="${mL - 8}" y="${Y(v) + 3}" text-anchor="end">${o.yFormat ? o.yFormat(v) : fmtNum(v, yDec)}</text>`);
   });
   const bandX = (a, b) => [Math.max(mL, Math.min(mL + pw, X(a))), Math.max(mL, Math.min(mL + pw, X(b)))];
   (o.stateBands || []).forEach((b) => {
@@ -126,10 +128,11 @@ function drawLine(el, o) {
   p.push(`<line class="c-axis" x1="${mL}" x2="${mL + pw}" y1="${mT + ph}" y2="${mT + ph}"/>`,
     `<line class="c-axis" x1="${mL}" x2="${mL}" y1="${mT}" y2="${mT + ph}"/>`);
   if (t.length > 1) {
-    timeTicks(t0, t1).forEach((v) => {
+    const xt = o.xFormat ? niceTicks(t0, t1, 5).ticks.filter((v) => v >= t0 && v <= t1) : timeTicks(t0, t1);
+    xt.forEach((v) => {
       const x = X(v), a = x < mL + 30 ? 'start' : x > mL + pw - 30 ? 'end' : 'middle';
       p.push(`<line class="c-tick" x1="${x}" x2="${x}" y1="${mT + ph}" y2="${mT + ph + 3}"/>`,
-        `<text class="c-txt" x="${x}" y="${mT + ph + 15}" text-anchor="${a}">${fmtT(v)}</text>`);
+        `<text class="c-txt" x="${x}" y="${mT + ph + 15}" text-anchor="${a}">${xf(v)}</text>`);
     });
   }
   if (o.yLabel) p.push(`<text class="c-txt" x="4" y="${mT - 8}">${esc(o.yLabel)}</text>`);
@@ -151,7 +154,7 @@ function drawLine(el, o) {
       d += `${pen ? 'L' : 'M'}${X(t[k]).toFixed(1)},${Y(v).toFixed(1)}`;
       pen = true;
     });
-    if (d) p.push(`<path class="c-line" d="${d}" style="stroke:${c}"/>`);
+    if (d) p.push(`<path class="c-line${s.dash ? ' c-dash' : ''}${s.thin ? ' c-thin' : ''}" d="${d}" style="stroke:${c}"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/>`);
   });
   let lx = mL;
   for (const s of series) {
@@ -178,11 +181,11 @@ function drawLine(el, o) {
       .map((s) => (s.values[k] == null ? '' : `<circle class="c-dot" cx="${cx}" cy="${Y(s.values[k])}" r="3" style="fill:${s.color}"/>`)).join('');
     const rows = series.map((s) => {
       const v = s.values[k], unit = s.unit ?? o.unit ?? '';
-      const txt = v == null ? '—' : `${fmtNum(v, 1)}${unit ? ' ' + esc(unit) : ''}`;
+      const txt = v == null ? '—' : `${o.valueFormat ? o.valueFormat(v) : fmtNum(v, o.decimals ?? 1)}${unit ? ' ' + esc(unit) : ''}`;
       return `<div class="tip-row"><span class="sw" style="background:${s.color || 'var(--accent)'}"></span><span>${esc(s.name)}</span><b>${txt}</b></div>`;
     }).join('');
     const st = o.states ? `<div class="tip-muted">state: ${esc(o.states[k])}</div>` : '';
-    showTip(el, `<div class="tip-t">${fmtT(t[k])}</div>${rows}${st}`, ev);
+    showTip(el, `<div class="tip-t">${xf(t[k])}</div>${rows}${st}`, ev);
   });
 }
 
@@ -211,7 +214,7 @@ function drawHeat(el, o) {
         ? `<rect shape-rendering="crispEdges" x="${x}" y="${y}" width="${cw + 0.5}" height="${rh + 0.5}" fill="url(#${id})"/>`
         : `<rect shape-rendering="crispEdges" x="${x}" y="${y}" width="${cw + 0.5}" height="${rh + 0.5}" style="fill:${colorFor(sc, v)}"/>`);
     });
-    if ((N - 1 - k) % rowLabelStep === 0) p.push(`<text class="c-txt" x="${mL - 6}" y="${y + rh / 2 + 3}" text-anchor="end">${fmtT(tt)}</text>`);
+    if ((N - 1 - k) % rowLabelStep === 0) p.push(`<text class="c-txt" x="${mL - 6}" y="${y + rh / 2 + 3}" text-anchor="end">${(o.rowFormat || fmtT)(tt)}</text>`);
   });
   const labelStep = Math.max(1, Math.ceil(28 / cw));
   cols.forEach((c, j) => {
@@ -234,7 +237,14 @@ function drawHeat(el, o) {
     `<text class="c-txt" x="${mL + lw + 40}" y="${ly + 21}">no valid data</text>`);
   p.push(`<rect class="c-hit" x="${mL}" y="${mT}" width="${pw}" height="${ph}"/>`);
 
-  el._host.innerHTML = `<svg class="chart-svg" width="100%" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Face pressure heatmap">${p.join('')}</svg>`;
+  if (o.marks) o.marks.forEach((m) => {   // horizontal marker lines at a row value (e.g. forecast)
+    const k = rows.findIndex((r) => r >= m.row);
+    if (k < 0) return;
+    const y = mT + (N - 1 - k) * rh + rh / 2;
+    p.push(`<line class="hz-mark" x1="${mL}" x2="${mL + pw}" y1="${y}" y2="${y}" style="stroke:${m.color}" stroke-dasharray="${m.dash || '6 4'}"/>`,
+      `<text class="c-hl-label" x="${mL + pw - 4}" y="${y - 4}" text-anchor="end" style="fill:${m.color}">${esc(m.label)}</text>`);
+  });
+  el._host.innerHTML = `<svg class="chart-svg" width="100%" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.title || 'Heatmap')}">${p.join('')}</svg>`;
   const svg = el._host.querySelector('svg'), hit = svg.querySelector('.c-hit');
   const cell = (ev) => {
     const [x, y] = svgPoint(svg, ev, W, H);
@@ -250,8 +260,9 @@ function drawHeat(el, o) {
     const pct = clamp01((c.v - sc.min) / (sc.max - sc.min)) * 100;
     const body = c.v == null
       ? '<div class="tip-muted">no valid data</div>'
-      : `<div class="tip-row"><span>Shield mean</span><b>${fmtNum(c.v, 1)} bar</b></div><div class="tip-bar"><i style="width:${pct.toFixed(1)}%;background:${colorFor(sc, c.v)}"></i></div>`;
-    showTip(el, `<div class="tip-t">${esc(cols[c.j])} · ${fmtT(rows[c.k])}</div>${body}`, ev);
+      : `<div class="tip-row"><span>${esc(o.valueLabel || 'Shield mean')}</span><b>${fmtNum(c.v, 1)} ${esc(o.valueUnit ?? 'bar')}</b></div><div class="tip-bar"><i style="width:${pct.toFixed(1)}%;background:${colorFor(sc, c.v)}"></i></div>`
+        + (o.extra ? o.extra(c.k, c.j) : '');
+    showTip(el, `<div class="tip-t">${esc(cols[c.j])} · ${(o.rowFormat || fmtT)(rows[c.k])}</div>${body}`, ev);
   });
   hit.addEventListener('click', (ev) => {
     const c = cell(ev);
